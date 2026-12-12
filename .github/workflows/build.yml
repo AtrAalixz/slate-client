@@ -1,8 +1,5 @@
 name: Build Slate Client installer
-on:
-  push:
-    tags: ["v*"]
-  workflow_dispatch:
+on: [push, workflow_dispatch]
 
 jobs:
   windows:
@@ -22,7 +19,3 @@ jobs:
         with:
           name: SlateClient-Setup
           path: installer/SlateClient-Setup.exe
-      - uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: installer/SlateClient-Setup.exe
