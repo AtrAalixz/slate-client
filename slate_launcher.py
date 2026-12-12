@@ -1,9 +1,10 @@
 """
 Slate Client - Minecraft launcher with built-in performance mods.
-Build with the included GitHub Action / build.bat (players need nothing installed).
+Requires a Microsoft account that owns Minecraft Java Edition.
 """
 import io
 import json
+import random
 import os
 import shutil
 import subprocess
@@ -19,15 +20,16 @@ from tkinter import messagebox
 import customtkinter as ctk
 import minecraft_launcher_lib as mll
 import requests
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 # ------------------------------------------------------------------ config
 APP_NAME = "Slate Client"
-CLIENT_ID = "db114934-5b66-4fdc-b20c-f363a2a26ce8"   # Azure app id (for Microsoft login)
+CLIENT_ID = "db114934-5b66-4fdc-b20c-f363a2a26ce8"   # Azure app id (Microsoft login)
 REDIRECT_URI = "http://localhost:3000/login"
+DISCORD_URL = ""        # put your Discord invite link here to show a Join card
 FABRIC_API_ID = "P7dR8mSH"
 
-BG, SIDE, HERO_BG = "#070A10", "#05070B", "#070B12"
+BG, SIDE, HERO_BG = "#070A10", "#05070B", "#080E18"
 PANEL, PANEL2 = "#0D141F", "#16233A"
 ACCENT, ACCENT_DK, ACCENT_HI = "#19B5FF", "#0B6FA6", "#5FD0FF"
 TEXT, MUTED = "#E6F4FF", "#6F8AA3"
@@ -56,12 +58,13 @@ JVM_FLAGS = [
     "-XX:+PerfDisableSharedMem", "-XX:MaxTenuringThreshold=1",
 ]
 
-HEADERS = {"User-Agent": "SlateClient/1.1 (slate-client launcher)"}
+HEADERS = {"User-Agent": "SlateClient/1.2 (slate-client launcher)"}
 ROOT = Path(mll.utils.get_minecraft_directory()).parent / "slate-client"
 ROOT.mkdir(parents=True, exist_ok=True)
 CFG, SESSION = ROOT / "config.json", ROOT / "session.json"
 GAME_LOG, APP_LOG = ROOT / "game.log", ROOT / "launcher.log"
 FOLDERS = {"mod": "mods", "resourcepack": "resourcepacks", "shader": "shaderpacks"}
+HW, HH = 660, 600       # hero size
 
 
 def res(rel):
@@ -84,30 +87,54 @@ def short(n):
 
 def open_path(p):
     p = Path(p)
-    p.mkdir(parents=True, exist_ok=True) if p.suffix == "" else None
+    if p.suffix == "":
+        p.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         os.startfile(str(p))
     else:
         webbrowser.open(p.as_uri())
 
 
-def make_banner(w, h, skin=None):
-    """Blue gradient with slate slabs (+ optional player skin)."""
-    g = Image.linear_gradient("L").rotate(90).resize((w, h))
-    img = ImageOps.colorize(g, black=(7, 11, 18), white=(10, 95, 150)).convert("RGBA")
+def make_scene(w, h, skin=None):
+    """Dark blue stage with glow, slate slabs, sparkles and the player skin."""
+    g = Image.linear_gradient("L").resize((w, h))
+    img = ImageOps.colorize(g, black=(6, 11, 20), white=(8, 16, 30)).convert("RGBA")
+    cx, cy = w / 2, h * 0.46
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse((cx - 170, cy - 210, cx + 170, cy + 210),
+                                 fill=(20, 125, 195, 150))
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(90)))
+
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
     for i in range(3):
-        y, x = 28 + i * 66, int(w * 0.34) + i * 34
-        d.polygon([(x, y + 52), (x + 190, y), (x + 380, y), (x + 190, y + 52)],
-                  fill=(25, 181, 255, 26), outline=(25, 181, 255, 150))
-    img.alpha_composite(ov)
+        y = 60 + i * 120
+        d.polygon([(-40, y + 70), (150, y), (260, y), (70, y + 70)],
+                  fill=(25, 181, 255, 16), outline=(25, 181, 255, 85))
+        y2 = y + 40
+        d.polygon([(w + 40, y2 + 70), (w - 150, y2), (w - 260, y2), (w - 70, y2 + 70)],
+                  fill=(25, 181, 255, 16), outline=(25, 181, 255, 85))
+    feet = int(h * 0.66)
+    d.ellipse((cx - 120, feet - 6, cx + 120, feet + 22), fill=(25, 181, 255, 90))
+    img.alpha_composite(ov.filter(ImageFilter.GaussianBlur(1)))
+    floor = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(floor).ellipse((cx - 150, feet - 4, cx + 150, feet + 26),
+                                  fill=(25, 181, 255, 70))
+    img.alpha_composite(floor.filter(ImageFilter.GaussianBlur(14)))
+
+    random.seed(5)
+    sp = ImageDraw.Draw(img)
+    for _ in range(45):
+        x, y, r = random.randint(0, w), random.randint(0, h), random.randint(1, 2)
+        sp.ellipse((x - r, y - r, x + r, y + r), fill=(120, 215, 255, random.randint(50, 150)))
+
     if skin is not None:
-        skin = skin.copy()
-        skin.thumbnail((w, h - 14))
-        img.alpha_composite(skin, (int(w * 0.70 - skin.width / 2), h - skin.height - 7))
+        sh = 330
+        sw = max(1, int(skin.width * sh / skin.height))
+        s2 = skin.resize((sw, sh), Image.NEAREST)
+        img.alpha_composite(s2, (int(cx - sw / 2), feet - sh))
     mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=17, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=18, fill=255)
     img.putalpha(mask)
     return img
 
@@ -118,7 +145,7 @@ class Slate(ctk.CTk):
         super().__init__()
         ctk.set_appearance_mode("dark")
         self.title(APP_NAME)
-        self.geometry("1060x660")
+        self.geometry("1100x680")
         self.resizable(False, False)
         self.configure(fg_color=BG)
         try:
@@ -128,16 +155,19 @@ class Slate(ctk.CTk):
         self.cfg = load_cfg()
         self.session = None
         self.busy = False
-        self.play_btns = []
+        self.login_lock = threading.Lock()
         self._browsed = False
+        self._max = 1
 
         self.build_sidebar()
         self.main = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
         self.main.pack(side="right", fill="both", expand=True)
         self.pages = {"home": self.build_home(), "mods": self.build_mods(),
                       "browse": self.build_browse(), "settings": self.build_settings()}
+        self.update_perf()
         self.show("home")
         threading.Thread(target=self.load_versions, daemon=True).start()
+        threading.Thread(target=self.fetch_skin, args=("Steve",), daemon=True).start()
         self.restore_session()
 
     # ---------- shell
@@ -148,18 +178,14 @@ class Slate(ctk.CTk):
         logo = ctk.CTkImage(Image.open(res("assets/logo.png")), size=(46, 46))
         ctk.CTkLabel(sb, image=logo, text="").pack(pady=(18, 20))
         self.nav = {}
-        for key, glyph in (("home", "⌂"), ("mods", "▦"), ("browse", "⬇"), ("settings", "⚙")):
+        for key, glyph, side in (("home", "⌂", "top"), ("mods", "▦", "top"),
+                                 ("browse", "⬇", "top"), ("settings", "⚙", "bottom")):
             b = ctk.CTkButton(sb, text=glyph, width=52, height=52, corner_radius=14,
                               font=("Segoe UI Symbol", 22), fg_color="transparent",
                               hover_color=PANEL2, text_color=MUTED,
                               command=lambda k=key: self.show(k))
-            b.pack(pady=4)
+            b.pack(side=side, pady=4 if side == "top" else 16)
             self.nav[key] = b
-        pb = ctk.CTkButton(sb, text="▶", width=54, height=54, corner_radius=14,
-                           font=("Segoe UI Symbol", 22), fg_color=ACCENT,
-                           hover_color=ACCENT_HI, text_color="#021018", command=self.play)
-        pb.pack(side="bottom", pady=18)
-        self.play_btns.append(pb)
 
     def show(self, key):
         for k, p in self.pages.items():
@@ -188,86 +214,112 @@ class Slate(ctk.CTk):
     # ---------- home
     def build_home(self):
         f = self.new_page()
-        hero = ctk.CTkFrame(f, fg_color=HERO_BG, corner_radius=18, height=230,
+        f.grid_columnconfigure(1, weight=1)
+        hero = ctk.CTkFrame(f, fg_color=HERO_BG, corner_radius=18, width=HW, height=HH,
                             border_width=1, border_color=PANEL2)
-        hero.pack(fill="x", padx=28, pady=(28, 14))
+        hero.grid(row=0, column=0, padx=(24, 12), pady=24, sticky="n")
+        hero.grid_propagate(False)
         hero.pack_propagate(False)
-        self.banner_lbl = ctk.CTkLabel(hero, text="", fg_color="transparent")
-        self.banner_lbl.place(relx=1, rely=0.5, anchor="e", x=-2)
-        self.set_banner(None)
-        ctk.CTkLabel(hero, text="S L A T E   C L I E N T", font=("Segoe UI", 11, "bold"),
-                     text_color=ACCENT).place(x=32, y=34)
-        self.hello = ctk.CTkLabel(hero, text="Welcome", font=("Segoe UI", 34, "bold"),
-                                  text_color=TEXT)
-        self.hello.place(x=30, y=60)
-        ctk.CTkLabel(hero, text="Minecraft, tuned for speed.", font=("Segoe UI", 14),
-                     text_color=MUTED).place(x=32, y=112)
-        self.login_btn = ctk.CTkButton(hero, text="Sign in with Microsoft", height=40,
-                                       width=200, corner_radius=10, fg_color=ACCENT_DK,
-                                       hover_color=ACCENT, font=("Segoe UI", 13, "bold"),
-                                       command=self.login)
-        self.login_btn.place(x=32, y=160)
+        self.scene_lbl = ctk.CTkLabel(hero, text="", fg_color="transparent")
+        self.scene_lbl.place(x=0, y=0)
+        self.set_scene(None)
 
-        row = ctk.CTkFrame(f, fg_color="transparent")
-        row.pack(fill="both", expand=True, padx=28, pady=(0, 24))
-        row.grid_columnconfigure(0, weight=3)
-        row.grid_columnconfigure(1, weight=2)
-        row.grid_rowconfigure(0, weight=1)
+        self.tag = ctk.CTkLabel(hero, text="Not signed in", width=190, height=34,
+                                corner_radius=9, fg_color="#0A1424", text_color=TEXT,
+                                font=("Segoe UI", 15, "bold"))
+        self.tag.place(relx=0.5, y=34, anchor="n")
 
-        left = self.box(row)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
-        ctk.CTkLabel(left, text="Slate Profile", font=("Segoe UI", 18, "bold"),
-                     text_color=TEXT).grid(row=0, column=0, columnspan=2, sticky="w",
-                                           padx=20, pady=(16, 0))
-        ctk.CTkLabel(left, text="Fabric  •  performance mods", font=("Segoe UI", 12),
-                     text_color=MUTED).grid(row=1, column=0, columnspan=2, sticky="w",
-                                            padx=20, pady=(0, 10))
+        self.launch_btn = ctk.CTkButton(
+            hero, text="LAUNCH GAME", width=282, height=58, corner_radius=12,
+            font=("Segoe UI", 19, "bold"), fg_color=ACCENT, hover_color=ACCENT_HI,
+            text_color="#021018", command=self.play)
+        self.launch_btn.place(x=(HW - 382) // 2, y=478)
         self.version = ctk.CTkOptionMenu(
-            left, values=["loading..."], width=170, fg_color=PANEL2,
-            button_color=ACCENT_DK, button_hover_color=ACCENT, dropdown_fg_color=PANEL)
-        self.version.grid(row=2, column=0, sticky="w", padx=20)
-        self.ram_lbl = ctk.CTkLabel(left, text="", text_color=ACCENT, font=("Segoe UI", 12))
-        self.ram_lbl.grid(row=2, column=1, sticky="e", padx=20)
-        self.ram = ctk.CTkSlider(left, from_=2, to=16, number_of_steps=14, width=200,
-                                 progress_color=ACCENT, button_color=ACCENT,
-                                 button_hover_color=TEXT, command=self.on_ram)
-        self.ram.set(self.cfg.get("ram", 4))
-        self.on_ram(self.ram.get())
-        self.ram.grid(row=3, column=1, sticky="e", padx=20, pady=(0, 0))
-        ctk.CTkLabel(left, text="Memory", text_color=MUTED, font=("Segoe UI", 11)
-                     ).grid(row=3, column=0, sticky="w", padx=20)
-        self.status = ctk.CTkLabel(left, text="Ready", text_color=MUTED,
-                                   font=("Segoe UI", 11), wraplength=380, justify="left")
-        self.status.grid(row=4, column=0, columnspan=2, sticky="w", padx=20, pady=(12, 2))
-        self.bar = ctk.CTkProgressBar(left, progress_color=ACCENT, fg_color=PANEL2, height=8)
+            hero, values=["loading..."], width=94, height=58, corner_radius=12,
+            fg_color=ACCENT_DK, button_color=ACCENT_DK, button_hover_color=ACCENT,
+            dropdown_fg_color=PANEL, font=("Segoe UI", 12, "bold"), dynamic_resizing=False)
+        self.version.place(x=(HW - 382) // 2 + 288, y=478)
+        self.status = ctk.CTkLabel(hero, text="Fabric  •  performance mods", text_color=MUTED,
+                                   font=("Segoe UI", 11), wraplength=560, fg_color="transparent")
+        self.status.place(relx=0.5, y=548, anchor="n")
+        self.bar = ctk.CTkProgressBar(hero, progress_color=ACCENT, fg_color=PANEL2,
+                                      height=6, width=420)
         self.bar.set(0)
-        self.bar.grid(row=5, column=0, columnspan=2, sticky="ew", padx=20)
-        pb = ctk.CTkButton(left, text="PLAY", height=48, corner_radius=12,
-                           font=("Segoe UI", 18, "bold"), fg_color=ACCENT,
-                           hover_color=ACCENT_HI, text_color="#021018", command=self.play)
-        pb.grid(row=6, column=0, columnspan=2, sticky="ew", padx=20, pady=16)
-        self.play_btns.append(pb)
-        left.grid_columnconfigure(0, weight=1)
+        self.bar.place(relx=0.5, y=580, anchor="n")
 
-        right = self.box(row)
-        right.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
-        ctk.CTkLabel(right, text="Quick actions", font=("Segoe UI", 16, "bold"),
-                     text_color=TEXT).pack(anchor="w", padx=20, pady=(16, 10))
-        for text, cmd in (("⬇   Browse mods", lambda: self.show("browse")),
-                          ("▦   Core mods", lambda: self.show("mods")),
+        right = ctk.CTkFrame(f, fg_color="transparent")
+        right.grid(row=0, column=1, padx=(0, 24), pady=24, sticky="new")
+
+        acc = self.box(right)
+        acc.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(acc, text="ACCOUNT", font=("Segoe UI", 10, "bold"), text_color=ACCENT
+                     ).pack(anchor="w", padx=18, pady=(14, 0))
+        self.acc_name = ctk.CTkLabel(acc, text="Not signed in", font=("Segoe UI", 18, "bold"),
+                                     text_color=TEXT)
+        self.acc_name.pack(anchor="w", padx=18)
+        self.acc_sub = ctk.CTkLabel(acc, text="Sign in to play Minecraft", font=("Segoe UI", 11),
+                                    text_color=MUTED)
+        self.acc_sub.pack(anchor="w", padx=18)
+        self.acc_btn = ctk.CTkButton(acc, text="Sign in with Microsoft", height=38,
+                                     corner_radius=10, fg_color=ACCENT_DK, hover_color=ACCENT,
+                                     font=("Segoe UI", 13, "bold"), command=self.sign_in_click)
+        self.acc_btn.pack(fill="x", padx=18, pady=(10, 16))
+
+        perf = self.box(right)
+        perf.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(perf, text="PERFORMANCE", font=("Segoe UI", 10, "bold"),
+                     text_color=ACCENT).pack(anchor="w", padx=18, pady=(14, 0))
+        self.perf_lbl = ctk.CTkLabel(perf, text="", font=("Segoe UI", 16, "bold"),
+                                     text_color=TEXT)
+        self.perf_lbl.pack(anchor="w", padx=18)
+        ctk.CTkLabel(perf, text="Sodium, Lithium and more, installed for you.",
+                     font=("Segoe UI", 11), text_color=MUTED, wraplength=240, justify="left"
+                     ).pack(anchor="w", padx=18)
+        ctk.CTkButton(perf, text="Manage core mods", height=34, corner_radius=10,
+                      fg_color=PANEL2, hover_color=ACCENT_DK, command=lambda: self.show("mods")
+                      ).pack(fill="x", padx=18, pady=(10, 16))
+
+        if DISCORD_URL:
+            dc = self.box(right)
+            dc.pack(fill="x", pady=(0, 12))
+            ctk.CTkLabel(dc, text="COMMUNITY", font=("Segoe UI", 10, "bold"),
+                         text_color=ACCENT).pack(anchor="w", padx=18, pady=(14, 0))
+            ctk.CTkLabel(dc, text="Join our Discord", font=("Segoe UI", 16, "bold"),
+                         text_color=TEXT).pack(anchor="w", padx=18)
+            ctk.CTkButton(dc, text="Join", height=34, corner_radius=10, fg_color="#5865F2",
+                          hover_color="#7983F5", command=lambda: webbrowser.open(DISCORD_URL)
+                          ).pack(fill="x", padx=18, pady=(10, 16))
+
+        qa = self.box(right)
+        qa.pack(fill="x")
+        for text, cmd in (("⬇   Browse mods & packs", lambda: self.show("browse")),
                           ("📁   Open game folder", lambda: open_path(ROOT))):
-            ctk.CTkButton(right, text=text, height=42, anchor="w", corner_radius=10,
-                          fg_color=PANEL2, hover_color=ACCENT_DK, text_color=TEXT,
-                          font=("Segoe UI", 13), command=cmd
-                          ).pack(fill="x", padx=20, pady=4)
+            ctk.CTkButton(qa, text=text, height=38, anchor="w", corner_radius=10,
+                          fg_color="transparent", hover_color=PANEL2, text_color=TEXT,
+                          font=("Segoe UI", 13), command=cmd).pack(fill="x", padx=10, pady=4)
+        self.update_perf()
         return f
 
-    def set_banner(self, skin):
-        img = make_banner(540, 224, skin)
-        self.banner_lbl.configure(image=ctk.CTkImage(img, size=(540, 224)))
+    def set_scene(self, skin):
+        img = make_scene(HW, HH, skin)
+        self.scene_lbl.configure(image=ctk.CTkImage(img, size=(HW, HH)))
+
+    def update_perf(self):
+        n = sum(1 for v in getattr(self, "mod_vars", {}).values() if v.get()) \
+            or sum(1 for m in MODS.values() if m[2])
+        self.perf_lbl.configure(text=f"{n} core mods active")
 
     def on_ram(self, v):
         self.ram_lbl.configure(text=f"{int(v)} GB")
+
+    def fetch_skin(self, name):
+        try:
+            r = requests.get(f"https://minotar.net/armor/body/{name}/300.png",
+                             headers=HEADERS, timeout=10)
+            im = Image.open(io.BytesIO(r.content)).convert("RGBA")
+            self.after(0, lambda: self.set_scene(im))
+        except Exception:
+            pass
 
     # ---------- core mods page
     def build_mods(self):
@@ -282,6 +334,7 @@ class Slate(ctk.CTk):
             row.pack(fill="x", pady=4, padx=8)
             var = ctk.BooleanVar(value=saved.get(slug, default))
             self.mod_vars[slug] = var
+            var.trace_add("write", lambda *a: self.update_perf())
             ctk.CTkSwitch(row, text="", variable=var, width=46, progress_color=ACCENT
                           ).pack(side="left", padx=16, pady=14)
             col = ctk.CTkFrame(row, fg_color="transparent")
@@ -420,17 +473,29 @@ class Slate(ctk.CTk):
         self.heading(f, "Settings")
         c = self.box(f)
         c.pack(fill="x", padx=28, pady=6)
+        top = ctk.CTkFrame(c, fg_color="transparent")
+        top.pack(fill="x", padx=20, pady=(16, 4))
+        ctk.CTkLabel(top, text="Memory", text_color=TEXT, font=("Segoe UI", 14, "bold")
+                     ).pack(side="left")
+        self.ram_lbl = ctk.CTkLabel(top, text="", text_color=ACCENT, font=("Segoe UI", 13))
+        self.ram_lbl.pack(side="right")
+        self.ram = ctk.CTkSlider(c, from_=2, to=16, number_of_steps=14, progress_color=ACCENT,
+                                 button_color=ACCENT, button_hover_color=TEXT,
+                                 command=self.on_ram)
+        self.ram.set(self.cfg.get("ram", 4))
+        self.on_ram(self.ram.get())
+        self.ram.pack(fill="x", padx=20, pady=(0, 14))
         self.opt_flags = ctk.BooleanVar(value=self.cfg.get("flags", True))
         ctk.CTkSwitch(c, text="  Optimized Java flags (smoother frametimes)",
                       variable=self.opt_flags, progress_color=ACCENT, text_color=TEXT
-                      ).pack(anchor="w", padx=20, pady=16)
+                      ).pack(anchor="w", padx=20, pady=(0, 16))
         c2 = self.box(f)
         c2.pack(fill="x", padx=28, pady=6)
         for text, p in (("Open game folder", ROOT), ("Open game log", GAME_LOG),
                         ("Open launcher log", APP_LOG)):
             ctk.CTkButton(c2, text=text, width=200, height=36, fg_color=PANEL2,
                           hover_color=ACCENT_DK,
-                          command=lambda p=p: open_path(p) if Path(p).exists() else None
+                          command=lambda p=p: open_path(p) if Path(p).exists() or Path(p).suffix == "" else None
                           ).pack(anchor="w", padx=20, pady=6)
         ctk.CTkLabel(f, text=f"Files: {ROOT}", text_color=MUTED, font=("Segoe UI", 11)
                      ).pack(anchor="w", padx=30, pady=10)
@@ -451,98 +516,131 @@ class Slate(ctk.CTk):
 
     # ---------- account
     def restore_session(self):
-        if not SESSION.exists() or CLIENT_ID.startswith("PASTE"):
+        if not SESSION.exists():
+            return
+        try:
+            self.session = json.loads(SESSION.read_text())
+            self.apply_session_ui(self.session)
+        except Exception:
+            self.session = None
             return
 
         def work():
             try:
-                old = json.loads(SESSION.read_text())
                 new = mll.microsoft_account.complete_refresh(
-                    CLIENT_ID, None, REDIRECT_URI, old["refresh_token"])
+                    CLIENT_ID, None, REDIRECT_URI, self.session["refresh_token"])
                 self.after(0, lambda: self.set_session(new))
             except Exception:
                 pass
         threading.Thread(target=work, daemon=True).start()
 
+    def apply_session_ui(self, s):
+        self.tag.configure(text=s["name"])
+        self.acc_name.configure(text=s["name"])
+        self.acc_sub.configure(text="Signed in with Microsoft")
+        self.acc_btn.configure(text="Switch account")
+        threading.Thread(target=self.fetch_skin, args=(s["name"],), daemon=True).start()
+
     def set_session(self, s):
         self.session = s
         SESSION.write_text(json.dumps(s))
-        self.hello.configure(text=s["name"])
-        self.login_btn.configure(text="Switch account")
+        self.apply_session_ui(s)
 
-        def skin():
+    def sign_in_click(self):
+        if self.busy:
+            return
+
+        def work():
+            s = self.login_blocking()
+            if s:
+                self.after(0, lambda: self.set_session(s))
+        threading.Thread(target=work, daemon=True).start()
+
+    def popup(self, kind, text):
+        fn = messagebox.showerror if kind == "error" else messagebox.showinfo
+        self.after(0, lambda: fn("Slate Client", text))
+
+    def login_blocking(self):
+        """Opens the Microsoft page in the browser and waits for you to sign in.
+        Returns the session dict, or None if it failed."""
+        if CLIENT_ID.startswith("PASTE"):
+            self.popup("info", "This build has no Microsoft app ID (CLIENT_ID) yet.")
+            return None
+        if not self.login_lock.acquire(blocking=False):
+            return None
+        try:
+            url, state, verifier = mll.microsoft_account.get_secure_login_data(
+                CLIENT_ID, REDIRECT_URI)
+            got = {}
+
+            class Handler(BaseHTTPRequestHandler):
+                def do_GET(h):
+                    got["url"] = f"http://localhost:3000{h.path}"
+                    h.send_response(200)
+                    h.send_header("Content-Type", "text/html; charset=utf-8")
+                    h.end_headers()
+                    h.wfile.write(
+                        b"<body style='background:#05070B;color:#19B5FF;font-family:"
+                        b"sans-serif;text-align:center;padding-top:20vh'><h1>Slate Client"
+                        b"</h1><p style='color:#E6F4FF'>Signed in! You can close this tab "
+                        b"and go back to the launcher.</p></body>")
+
+                def log_message(h, *a):
+                    pass
             try:
-                r = requests.get(f"https://minotar.net/armor/body/{s['name']}/200.png",
-                                 headers=HEADERS, timeout=10)
-                im = Image.open(io.BytesIO(r.content)).convert("RGBA")
-                self.after(0, lambda: self.set_banner(im))
+                srv = HTTPServer(("localhost", 3000), Handler)
+            except OSError:
+                self.popup("error", "Sign-in failed: port 3000 is busy. Close other "
+                                    "programs using it and try again.")
+                return None
+            srv.timeout = 180
+            webbrowser.open(url)
+            self.say("Waiting for you to sign in with Microsoft in your browser...")
+            srv.handle_request()
+            srv.server_close()
+            if "url" not in got:
+                self.say("Sign-in timed out")
+                return None
+            self.say("Signing in...")
+            try:
+                code = mll.microsoft_account.parse_auth_code_url(got["url"], state)
+                s = mll.microsoft_account.complete_login(
+                    CLIENT_ID, None, REDIRECT_URI, code, verifier)
+            except Exception as e:
+                err = str(e)
+                if ("Invalid app registration" in err or "403" in err
+                        or "Permission to use the Minecraft API" in err
+                        or "Azure App" in err):
+                    msg = ("Microsoft accepted your login, but Mojang hasn't approved "
+                           "this app ID yet.\n\nSubmit it at aka.ms/mce-reviewappid and "
+                           "try again once it's approved.")
+                elif "own" in err.lower() and "minecraft" in err.lower():
+                    msg = "This Microsoft account doesn't own Minecraft Java Edition."
+                else:
+                    msg = f"Sign-in failed:\n{err}"
+                self.say("Sign-in failed")
+                self.popup("error", msg)
+                return None
+            self.after(0, self.bring_to_front)
+            self.say("Signed in")
+            return s
+        finally:
+            self.login_lock.release()
+
+    def ensure_session(self):
+        """Refresh the saved login, or open the Microsoft page if there isn't one."""
+        if self.session:
+            try:
+                s = mll.microsoft_account.complete_refresh(
+                    CLIENT_ID, None, REDIRECT_URI, self.session["refresh_token"])
+                self.after(0, lambda: self.set_session(s))
+                return s
             except Exception:
                 pass
-        threading.Thread(target=skin, daemon=True).start()
-
-    def login(self):
-        if CLIENT_ID.startswith("PASTE"):
-            messagebox.showinfo(
-                "Microsoft login not set up yet",
-                "This build has no Microsoft app ID (CLIENT_ID) yet, so sign-in "
-                "can't open.\n\nCreate a free Azure app registration, put its "
-                "client ID into slate_launcher.py, and rebuild. Until then you "
-                "can play in Demo mode.")
-            return
-        url, state, verifier = mll.microsoft_account.get_secure_login_data(
-            CLIENT_ID, REDIRECT_URI)
-        threading.Thread(target=self.login_flow, args=(url, state, verifier),
-                         daemon=True).start()
-
-    def login_flow(self, url, state, verifier):
-        got = {}
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(h):
-                got["url"] = f"http://localhost:3000{h.path}"
-                h.send_response(200)
-                h.send_header("Content-Type", "text/html; charset=utf-8")
-                h.end_headers()
-                h.wfile.write(
-                    b"<body style='background:#05070B;color:#19B5FF;font-family:"
-                    b"sans-serif;text-align:center;padding-top:20vh'><h1>Slate Client"
-                    b"</h1><p style='color:#E6F4FF'>Logged in! You can close this tab.</p></body>")
-
-            def log_message(h, *a):
-                pass
-        try:
-            srv = HTTPServer(("localhost", 3000), Handler)
-        except OSError:
-            self.say("Login failed: port 3000 is busy")
-            return
-        srv.timeout = 180
-        webbrowser.open(url)
-        self.say("Waiting for Microsoft sign-in in your browser...")
-        srv.handle_request()
-        srv.server_close()
-        if "url" not in got:
-            self.say("Login timed out")
-            return
-        try:
-            code = mll.microsoft_account.parse_auth_code_url(got["url"], state)
-            s = mll.microsoft_account.complete_login(CLIENT_ID, None, REDIRECT_URI, code, verifier)
+        s = self.login_blocking()
+        if s:
             self.after(0, lambda: self.set_session(s))
-            self.after(0, self.bring_to_front)
-            self.say("Logged in")
-        except Exception as e:
-            err = str(e)
-            if ("Invalid app registration" in err or "403" in err
-                    or "Permission to use the Minecraft API" in err
-                    or "Azure App" in err):
-                msg = ("Microsoft accepted your login, but Mojang hasn't approved "
-                       "this app ID yet.\n\nSubmit it at aka.ms/mce-reviewappid and "
-                       "try again once it's approved.")
-            elif "own" in err.lower() and "minecraft" in err.lower():
-                msg = "This Microsoft account doesn't own Minecraft Java Edition."
-            else:
-                msg = f"Login failed:\n{err}"
-            self.say("Login failed")
-            self.after(0, lambda: messagebox.showerror("Slate Client", msg))
+        return s
 
     def bring_to_front(self):
         self.deiconify()
@@ -551,14 +649,14 @@ class Slate(ctk.CTk):
         self.after(300, lambda: self.attributes("-topmost", False))
         self.focus_force()
 
-    # ---------- play
+    # ---------- launch
     def say(self, text):
         self.after(0, lambda: self.status.configure(text=text))
 
     def set_busy(self, busy):
         self.busy = busy
-        for b in self.play_btns:
-            b.configure(state="disabled" if busy else "normal")
+        self.launch_btn.configure(state="disabled" if busy else "normal",
+                                  text="WORKING..." if busy else "LAUNCH GAME")
 
     def play(self):
         if self.busy or self.version.get() == "loading...":
@@ -568,10 +666,25 @@ class Slate(ctk.CTk):
                     "flags": self.opt_flags.get(),
                     "mods": {k: v.get() for k, v in self.mod_vars.items()}}
         CFG.write_text(json.dumps(self.cfg))
-        threading.Thread(target=self.run, daemon=True).start()
+        self.bar.set(0)
+        threading.Thread(target=self.launch_flow, daemon=True).start()
+
+    def launch_flow(self):
+        try:
+            self.say("Checking your account...")
+            s = self.ensure_session()      # opens the Microsoft page if not signed in
+            if not s:
+                self.say("Sign in to play")
+                return
+            self.run_game(s)
+        except Exception as e:
+            APP_LOG.write_text(traceback.format_exc())
+            self.say(f"Error: {str(e)[:120]}")
+            self.popup("error", str(e))
+        finally:
+            self.after(0, lambda: self.set_busy(False))
 
     def find_java(self, mc, cb):
-        """Always resolve an explicit Java path (this was the 'file not found' bug)."""
         comp = None
         try:
             comp = json.loads((ROOT / "versions" / mc / f"{mc}.json").read_text()
@@ -596,56 +709,43 @@ class Slate(ctk.CTk):
         raise RuntimeError("Java could not be found or downloaded. "
                            "Check your internet connection and try again.")
 
-    def run(self):
+    def run_game(self, s):
         mc = self.cfg["version"]
         game_dir = ROOT / "instances" / f"slate-{mc}"
         (game_dir / "mods").mkdir(parents=True, exist_ok=True)
         cb = {"setStatus": self.say,
               "setMax": lambda m: setattr(self, "_max", max(m, 1)),
               "setProgress": lambda p: self.after(
-                  0, lambda: self.bar.set(min(p / getattr(self, "_max", 1), 1)))}
-        try:
-            self.say(f"Installing Minecraft {mc}...")
-            mll.install.install_minecraft_version(mc, str(ROOT), callback=cb)
-            java = self.find_java(mc, cb)
-            self.say("Installing Fabric...")
-            # the Fabric installer is a Java program, so give it the Java we found
-            mll.fabric.install_fabric(mc, str(ROOT), callback=cb, java=java)
-            vid = f"fabric-loader-{mll.fabric.get_latest_loader_version()}-{mc}"
-            self.sync_mods(mc, game_dir / "mods")
+                  0, lambda: self.bar.set(min(p / self._max, 1)))}
+        self.say(f"Installing Minecraft {mc}...")
+        mll.install.install_minecraft_version(mc, str(ROOT), callback=cb)
+        java = self.find_java(mc, cb)
+        self.say("Installing Fabric...")
+        mll.fabric.install_fabric(mc, str(ROOT), callback=cb, java=java)
+        vid = f"fabric-loader-{mll.fabric.get_latest_loader_version()}-{mc}"
+        self.sync_mods(mc, game_dir / "mods")
 
-            jvm = [f"-Xmx{self.cfg['ram']}G", "-Xms1G"] + (JVM_FLAGS if self.cfg["flags"] else [])
-            opts = {"executablePath": java, "jvmArguments": jvm,
-                    "gameDirectory": str(game_dir),
-                    "launcherName": APP_NAME, "launcherVersion": "1.1"}
-            if self.session:
-                opts.update(username=self.session["name"], uuid=self.session["id"],
-                            token=self.session["access_token"])
-            else:
-                opts.update(username="Player", uuid="", token="", demo=True)
-            cmd = mll.command.get_minecraft_command(vid, str(ROOT), opts)
+        jvm = [f"-Xmx{self.cfg['ram']}G", "-Xms1G"] + (JVM_FLAGS if self.cfg["flags"] else [])
+        opts = {"executablePath": java, "jvmArguments": jvm,
+                "gameDirectory": str(game_dir), "launcherName": APP_NAME,
+                "launcherVersion": "1.2", "username": s["name"], "uuid": s["id"],
+                "token": s["access_token"]}
+        cmd = mll.command.get_minecraft_command(vid, str(ROOT), opts)
 
-            self.say("Launching...")
-            self.after(0, lambda: self.bar.set(1))
-            log = open(GAME_LOG, "w", encoding="utf-8", errors="replace")
-            flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-            proc = subprocess.Popen(cmd, cwd=str(game_dir), stdout=log,
-                                    stderr=subprocess.STDOUT, creationflags=flags)
-            for _ in range(15):          # catch crashes at startup
-                time.sleep(1)
-                if proc.poll() is not None:
-                    break
-            if proc.poll() not in (None, 0):
-                tail = GAME_LOG.read_text(errors="replace")[-700:]
-                raise RuntimeError(f"Minecraft closed right after starting.\n\n{tail}")
-            self.say("Minecraft is running. Have fun!")
-        except Exception as e:
-            APP_LOG.write_text(traceback.format_exc())
-            self.say(f"Error: {str(e)[:120]}")
-            msg = str(e)
-            self.after(0, lambda: messagebox.showerror("Slate Client", msg))
-        finally:
-            self.after(0, lambda: self.set_busy(False))
+        self.say("Launching...")
+        self.after(0, lambda: self.bar.set(1))
+        log = open(GAME_LOG, "w", encoding="utf-8", errors="replace")
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        proc = subprocess.Popen(cmd, cwd=str(game_dir), stdout=log,
+                                stderr=subprocess.STDOUT, creationflags=flags)
+        for _ in range(15):                  # catch crashes at startup
+            time.sleep(1)
+            if proc.poll() is not None:
+                break
+        if proc.poll() not in (None, 0):
+            tail = GAME_LOG.read_text(errors="replace")[-700:]
+            raise RuntimeError(f"Minecraft closed right after starting.\n\n{tail}")
+        self.say("Minecraft is running. Have fun!")
 
     def sync_mods(self, mc, mods_dir):
         wanted = [s for s, v in self.cfg["mods"].items() if v]
