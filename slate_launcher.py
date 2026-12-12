@@ -106,6 +106,9 @@ def make_banner(w, h, skin=None):
         skin = skin.copy()
         skin.thumbnail((w, h - 14))
         img.alpha_composite(skin, (int(w * 0.70 - skin.width / 2), h - skin.height - 7))
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=17, fill=255)
+    img.putalpha(mask)
     return img
 
 
@@ -190,7 +193,7 @@ class Slate(ctk.CTk):
         hero.pack(fill="x", padx=28, pady=(28, 14))
         hero.pack_propagate(False)
         self.banner_lbl = ctk.CTkLabel(hero, text="", fg_color="transparent")
-        self.banner_lbl.place(relx=1, rely=0.5, anchor="e", x=-1)
+        self.banner_lbl.place(relx=1, rely=0.5, anchor="e", x=-2)
         self.set_banner(None)
         ctk.CTkLabel(hero, text="S L A T E   C L I E N T", font=("Segoe UI", 11, "bold"),
                      text_color=ACCENT).place(x=32, y=34)
@@ -260,8 +263,8 @@ class Slate(ctk.CTk):
         return f
 
     def set_banner(self, skin):
-        img = make_banner(540, 228, skin)
-        self.banner_lbl.configure(image=ctk.CTkImage(img, size=(540, 228)))
+        img = make_banner(540, 224, skin)
+        self.banner_lbl.configure(image=ctk.CTkImage(img, size=(540, 224)))
 
     def on_ram(self, v):
         self.ram_lbl.configure(text=f"{int(v)} GB")
@@ -577,11 +580,14 @@ class Slate(ctk.CTk):
               "setProgress": lambda p: self.after(
                   0, lambda: self.bar.set(min(p / getattr(self, "_max", 1), 1)))}
         try:
-            self.say(f"Installing Minecraft {mc} + Fabric...")
-            mll.fabric.install_fabric(mc, str(ROOT), callback=cb)
+            self.say(f"Installing Minecraft {mc}...")
+            mll.install.install_minecraft_version(mc, str(ROOT), callback=cb)
+            java = self.find_java(mc, cb)
+            self.say("Installing Fabric...")
+            # the Fabric installer is a Java program, so give it the Java we found
+            mll.fabric.install_fabric(mc, str(ROOT), callback=cb, java=java)
             vid = f"fabric-loader-{mll.fabric.get_latest_loader_version()}-{mc}"
             self.sync_mods(mc, game_dir / "mods")
-            java = self.find_java(mc, cb)
 
             jvm = [f"-Xmx{self.cfg['ram']}G", "-Xms1G"] + (JVM_FLAGS if self.cfg["flags"] else [])
             opts = {"executablePath": java, "jvmArguments": jvm,
