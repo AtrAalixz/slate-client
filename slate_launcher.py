@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 # ------------------------------------------------------------------ config
 APP_NAME = "Slate Client"
-CLIENT_ID = "PASTE-YOUR-AZURE-CLIENT-ID-HERE"   # Azure app id (for Microsoft login)
+CLIENT_ID = "db114934-5b66-4fdc-b20c-f363a2a26ce8"   # Azure app id (for Microsoft login)
 REDIRECT_URI = "http://localhost:3000/login"
 FABRIC_API_ID = "P7dR8mSH"
 
@@ -482,7 +482,12 @@ class Slate(ctk.CTk):
 
     def login(self):
         if CLIENT_ID.startswith("PASTE"):
-            self.say("Set CLIENT_ID in the script to enable Microsoft login")
+            messagebox.showinfo(
+                "Microsoft login not set up yet",
+                "This build has no Microsoft app ID (CLIENT_ID) yet, so sign-in "
+                "can't open.\n\nCreate a free Azure app registration, put its "
+                "client ID into slate_launcher.py, and rebuild. Until then you "
+                "can play in Demo mode.")
             return
         url, state, verifier = mll.microsoft_account.get_secure_login_data(
             CLIENT_ID, REDIRECT_URI)
@@ -522,9 +527,27 @@ class Slate(ctk.CTk):
             code = mll.microsoft_account.parse_auth_code_url(got["url"], state)
             s = mll.microsoft_account.complete_login(CLIENT_ID, None, REDIRECT_URI, code, verifier)
             self.after(0, lambda: self.set_session(s))
+            self.after(0, self.bring_to_front)
             self.say("Logged in")
         except Exception as e:
-            self.say(f"Login failed: {e}")
+            err = str(e)
+            if "Invalid app registration" in err or "403" in err:
+                msg = ("Microsoft accepted your login, but Mojang hasn't approved "
+                       "this app ID yet.\n\nSubmit it at aka.ms/mce-reviewappid and "
+                       "try again once it's approved.")
+            elif "own" in err.lower() and "minecraft" in err.lower():
+                msg = "This Microsoft account doesn't own Minecraft Java Edition."
+            else:
+                msg = f"Login failed:\n{err}"
+            self.say("Login failed")
+            self.after(0, lambda: messagebox.showerror("Slate Client", msg))
+
+    def bring_to_front(self):
+        self.deiconify()
+        self.lift()
+        self.attributes("-topmost", True)
+        self.after(300, lambda: self.attributes("-topmost", False))
+        self.focus_force()
 
     # ---------- play
     def say(self, text):
