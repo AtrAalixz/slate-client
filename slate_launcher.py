@@ -531,7 +531,9 @@ class Slate(ctk.CTk):
             self.say("Logged in")
         except Exception as e:
             err = str(e)
-            if "Invalid app registration" in err or "403" in err:
+            if ("Invalid app registration" in err or "403" in err
+                    or "Permission to use the Minecraft API" in err
+                    or "Azure App" in err):
                 msg = ("Microsoft accepted your login, but Mojang hasn't approved "
                        "this app ID yet.\n\nSubmit it at aka.ms/mce-reviewappid and "
                        "try again once it's approved.")
