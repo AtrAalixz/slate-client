@@ -12,28 +12,31 @@ import subprocess
 import sys
 import threading
 import time
+import tkinter as tk
 import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 import minecraft_launcher_lib as mll
 import requests
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageTk
 
 # ------------------------------------------------------------------ config
 APP_NAME = "Slate Client"
 CLIENT_ID = "db114934-5b66-4fdc-b20c-f363a2a26ce8"   # Azure app id (Microsoft login)
 REDIRECT_URI = "http://localhost:3000/login"
-DISCORD_URL = ""        # put your Discord invite link here to show a Join card
+DISCORD_URL = ""        # put your Discord invite link here to show a Join button
 FABRIC_API_ID = "P7dR8mSH"
 
-BG, SIDE, HERO_BG = "#070A10", "#05070B", "#080E18"
-PANEL, PANEL2 = "#0D141F", "#16233A"
-ACCENT, ACCENT_DK, ACCENT_HI = "#19B5FF", "#0B6FA6", "#5FD0FF"
-TEXT, MUTED, DANGER = "#E6F4FF", "#6F8AA3", "#8A2433"
+BG, SIDE = "#0B0E13", "#080A0E"
+PANEL, PANEL2, LINE = "#11151C", "#1A212B", "#252E3B"
+ACCENT, ACCENT_HI, ACCENT_DK = "#2BA6F5", "#5EBBF8", "#1B5C8A"
+TEXT, MUTED, DANGER = "#E8EDF3", "#7D8998", "#7A2430"
+TOP_BG, BOT_BG = "#0E131B", "#0A0E15"       # hero colours behind floating widgets
+HFONT = "Segoe UI Semibold"
 
 # slug -> (name, description, enabled by default, group)
 MODS = {
@@ -74,6 +77,8 @@ CATS = {
     "shader": ["vanilla-like", "realistic", "semi-realistic", "fantasy", "cartoon",
                "cursed", "potato", "low", "medium", "high"],
 }
+PRESETS = [("Steve", "MHF_Steve"), ("Alex", "MHF_Alex"), ("Notch", "Notch"),
+           ("jeb_", "jeb_"), ("Dinnerbone", "Dinnerbone"), ("Grumm", "Grumm")]
 
 JVM_FLAGS = [
     "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:MaxGCPauseMillis=200",
@@ -85,16 +90,19 @@ JVM_FLAGS = [
     "-XX:+PerfDisableSharedMem", "-XX:MaxTenuringThreshold=1",
 ]
 
-HEADERS = {"User-Agent": "SlateClient/1.3 (slate-client launcher)"}
+HEADERS = {"User-Agent": "SlateClient/1.4 (slate-client launcher)"}
 ROOT = Path(mll.utils.get_minecraft_directory()).parent / "slate-client"
 ROOT.mkdir(parents=True, exist_ok=True)
 CFG, SESSION, ACCTS = ROOT / "config.json", ROOT / "session.json", ROOT / "accounts.json"
 GAME_LOG, APP_LOG = ROOT / "game.log", ROOT / "launcher.log"
+SKIN_DIR = ROOT / "skins"
+(SKIN_DIR / "cache").mkdir(parents=True, exist_ok=True)
 FOLDERS = {"mod": "mods", "resourcepack": "resourcepacks", "shader": "shaderpacks"}
-HW, HH = 660, 600       # hero size
 API = "https://api.modrinth.com/v2"
+PERSPECTIVE = getattr(getattr(Image, "Transform", Image), "PERSPECTIVE")
 
 
+# ------------------------------------------------------------------ small helpers
 def res(rel):
     return str(Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / rel)
 
@@ -146,82 +154,393 @@ def safe(widget, **kw):
         pass
 
 
-def load_font(size):
-    for name in ("segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"):
-        try:
-            return ImageFont.truetype(name, size)
-        except Exception:
-            pass
-    return ImageFont.load_default()
+def hex2rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
-# ------------------------------------------------------------------ hero scene
-def make_base(w, h, skin=None):
-    """Static layer: dark stage, glow, slate slabs, perspective floor, wordmark, skin."""
-    cx, feet = w / 2, int(h * 0.66)
-    g = Image.linear_gradient("L").resize((w, h))
-    img = ImageOps.colorize(g, black=(6, 11, 20), white=(8, 16, 30)).convert("RGBA")
+def lerp_color(a, b, t):
+    ra, rb = hex2rgb(a), hex2rgb(b)
+    return "#%02x%02x%02x" % tuple(int(x + (y - x) * t) for x, y in zip(ra, rb))
 
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse((cx - 175, h * 0.46 - 215, cx + 175, h * 0.46 + 215),
-                                 fill=(20, 125, 195, 155))
-    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(90)))
 
-    ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(ov)
-    for i in range(3):                                   # slate slabs on both sides
-        y = 70 + i * 115
-        d.polygon([(-40, y + 70), (150, y), (260, y), (70, y + 70)],
-                  fill=(25, 181, 255, 16), outline=(25, 181, 255, 90))
-        y2 = y + 40
-        d.polygon([(w + 40, y2 + 70), (w - 150, y2), (w - 260, y2), (w - 70, y2 + 70)],
-                  fill=(25, 181, 255, 16), outline=(25, 181, 255, 90))
-    for i in range(-14, 15):                             # perspective floor grid
-        d.line((cx + i * 14, feet + 6, cx + i * 95, h), fill=(25, 181, 255, 34), width=1)
-    for j in range(1, 9):
-        y = feet + 6 + (j ** 1.9) * 3.6
-        if y < h:
-            d.line((0, y, w, y), fill=(25, 181, 255, 26), width=1)
-    img.alpha_composite(ov)
+def make_icon(name, color, size=26):
+    """Simple line icons drawn at 4x and scaled down (no emoji, consistent stroke)."""
+    S, w = 96, 8
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    c = hex2rgb(color) + (255,)
+    if name == "home":
+        d.line([(10, 50), (48, 16), (86, 50)], fill=c, width=w, joint="curve")
+        d.line([(22, 44), (22, 84), (74, 84), (74, 44)], fill=c, width=w, joint="curve")
+        d.rectangle((41, 60, 55, 84), fill=c)
+    elif name == "mods":
+        for x, y in ((12, 12), (54, 12), (12, 54), (54, 54)):
+            d.rounded_rectangle((x, y, x + 30, y + 30), radius=7, outline=c, width=w)
+    elif name == "browse":
+        d.line([(48, 12), (48, 60)], fill=c, width=w)
+        d.line([(28, 42), (48, 62), (68, 42)], fill=c, width=w, joint="curve")
+        d.line([(16, 74), (16, 86), (80, 86), (80, 74)], fill=c, width=w, joint="curve")
+    elif name == "settings":
+        for y, x in ((24, 34), (48, 64), (72, 40)):
+            d.line([(12, y), (84, y)], fill=c, width=w)
+            d.ellipse((x - 11, y - 11, x + 11, y + 11), fill=c)
+    elif name == "full":
+        for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            px, py = (14 if sx > 0 else 82), (14 if sy > 0 else 82)
+            d.line([(px + sx * 28, py), (px, py), (px, py + sy * 28)], fill=c, width=w,
+                   joint="curve")
+    return im.resize((size, size), Image.LANCZOS)
 
-    floor = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(floor).ellipse((cx - 150, feet - 4, cx + 150, feet + 26), fill=(25, 181, 255, 80))
-    img.alpha_composite(floor.filter(ImageFilter.GaussianBlur(14)))
 
-    t = ImageDraw.Draw(img)                              # wordmark top-left
-    t.text((26, 22), "SLATE", font=load_font(24), fill=(236, 248, 255, 255))
-    t.text((28, 52), "CLIENT", font=load_font(11), fill=(25, 181, 255, 255))
+# ------------------------------------------------------------------ skins
+def default_skin():
+    """Built-in fallback skin so the preview always works (even offline)."""
+    im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    skin, hair = (198, 142, 107, 255), (66, 44, 28, 255)
+    shirt, pants, shoe = (0, 150, 160, 255), (60, 52, 140, 255), (80, 80, 86, 255)
+    d.rectangle((0, 0, 31, 15), fill=skin)
+    d.rectangle((8, 0, 15, 7), fill=hair)
+    d.rectangle((0, 8, 31, 10), fill=hair)
+    d.rectangle((9, 12, 10, 12), fill=(250, 250, 250, 255))
+    d.rectangle((14, 12, 15, 12), fill=(250, 250, 250, 255))
+    d.rectangle((10, 12, 10, 12), fill=(70, 70, 200, 255))
+    d.rectangle((14, 12, 14, 12), fill=(70, 70, 200, 255))
+    d.rectangle((11, 14, 12, 14), fill=(120, 70, 50, 255))
+    d.rectangle((16, 16, 39, 31), fill=shirt)
+    for (u, v) in ((40, 16), (32, 48)):
+        d.rectangle((u, v, u + 15, v + 15), fill=skin)
+        d.rectangle((u, v + 4, u + 15, v + 7), fill=shirt)
+    for (u, v) in ((0, 16), (16, 48)):
+        d.rectangle((u, v, u + 15, v + 15), fill=pants)
+        d.rectangle((u, v + 13, u + 15, v + 15), fill=shoe)
+    return im
 
-    if skin is not None:
-        sh = 330
-        sw = max(1, int(skin.width * sh / skin.height))
-        img.alpha_composite(skin.resize((sw, sh), Image.NEAREST), (int(cx - sw / 2), feet - sh))
+
+def normalize_skin(img):
+    """Return a 64x64 RGBA skin (converts old 64x32 skins)."""
+    img = img.convert("RGBA")
+    if img.size == (64, 32):
+        new = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        new.paste(img, (0, 0))
+
+        def mirror(src, dst):
+            sx, sy = src
+            dx, dy = dst
+            blk = lambda x, y, w, h: new.crop((x, y, x + w, y + h))
+            new.paste(ImageOps.mirror(blk(sx + 4, sy, 4, 4)), (dx + 4, dy))
+            new.paste(ImageOps.mirror(blk(sx + 8, sy, 4, 4)), (dx + 8, dy))
+            new.paste(ImageOps.mirror(blk(sx + 8, sy + 4, 4, 12)), (dx, dy + 4))
+            new.paste(ImageOps.mirror(blk(sx + 4, sy + 4, 4, 12)), (dx + 4, dy + 4))
+            new.paste(ImageOps.mirror(blk(sx, sy + 4, 4, 12)), (dx + 8, dy + 4))
+            new.paste(ImageOps.mirror(blk(sx + 12, sy + 4, 4, 12)), (dx + 12, dy + 4))
+        mirror((40, 16), (32, 48))
+        mirror((0, 16), (16, 48))
+        return new
+    if img.size != (64, 64):
+        img = img.resize((64, 64), Image.NEAREST)
     return img
 
 
-def make_frames(base, n=14):
-    """Looping frames: twinkling, drifting particles and a pulsing floor ring."""
-    w, h = base.size
-    cx, feet = w / 2, int(h * 0.66)
-    rnd = random.Random(5)
-    sparks = [(rnd.randint(10, w - 10), rnd.randint(10, h - 10), rnd.choice((1, 1, 2, 2, 3)),
-               rnd.random() * 6.283) for _ in range(46)]
+def is_slim(skin):
+    return skin.getpixel((55, 25))[3] == 0
+
+
+def head_icon(skin, size=40):
+    face = skin.crop((8, 8, 16, 16)).copy()
+    face.alpha_composite(skin.crop((40, 8, 48, 16)))
+    return face.resize((size, size), Image.NEAREST)
+
+
+def fetch_skin_png(name, uuid=None):
+    urls = [f"https://minotar.net/skin/{name}"]
+    if uuid:
+        urls.append(f"https://crafatar.com/skins/{uuid}")
+    for url in urls:
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=10)
+            if r.status_code == 200:
+                return normalize_skin(Image.open(io.BytesIO(r.content)))
+        except Exception:
+            pass
+    return None
+
+
+def get_preset(name):
+    path = SKIN_DIR / "cache" / f"{name}.png"
+    try:
+        if path.exists():
+            return normalize_skin(Image.open(path))
+    except Exception:
+        pass
+    img = fetch_skin_png(name)
+    if img is not None:
+        try:
+            img.save(path)
+        except Exception:
+            pass
+    return img
+
+
+# ------------------------------------------------------------------ 3D skin renderer
+def _solve(A, b):
+    n = len(b)
+    M = [row[:] + [b[i]] for i, row in enumerate(A)]
+    for i in range(n):
+        p = max(range(i, n), key=lambda r: abs(M[r][i]))
+        M[i], M[p] = M[p], M[i]
+        if abs(M[i][i]) < 1e-12:
+            return None
+        for r in range(i + 1, n):
+            f = M[r][i] / M[i][i]
+            for c in range(i, n + 1):
+                M[r][c] -= f * M[i][c]
+    x = [0.0] * n
+    for i in range(n - 1, -1, -1):
+        x[i] = (M[i][n] - sum(M[i][j] * x[j] for j in range(i + 1, n))) / M[i][i]
+    return x
+
+
+def _homography(dst, src):
+    A, b = [], []
+    for (X, Y), (x, y) in zip(dst, src):
+        A.append([X, Y, 1, 0, 0, 0, -X * x, -Y * x])
+        b.append(x)
+        A.append([0, 0, 0, X, Y, 1, -X * y, -Y * y])
+        b.append(y)
+    return _solve(A, b)
+
+
+# (name, centre, size(w,h,d), uv base, uv overlay, pivot, swing sign, overlay inflate)
+def _parts(slim):
+    aw = 3 if slim else 4
+    ax = 4 + aw / 2
+    return [
+        ("head", (0, 28, 0), (8, 8, 8), (0, 0), (32, 0), None, 0, 0.5),
+        ("body", (0, 18, 0), (8, 12, 4), (16, 16), (16, 32), None, 0, 0.25),
+        ("rarm", (-ax, 18, 0), (aw, 12, 4), (40, 16), (40, 32), (-ax, 24, 0), 1, 0.25),
+        ("larm", (ax, 18, 0), (aw, 12, 4), (32, 48), (48, 48), (ax, 24, 0), -1, 0.25),
+        ("rleg", (-2, 6, 0), (4, 12, 4), (0, 16), (0, 32), (-2, 12, 0), -1, 0.25),
+        ("lleg", (2, 6, 0), (4, 12, 4), (16, 48), (0, 48), (2, 12, 0), 1, 0.25),
+    ]
+
+
+def _face_corners(fname, hx, hy, hz):
+    return {
+        "front": [(-hx, hy, hz), (hx, hy, hz), (hx, -hy, hz), (-hx, -hy, hz)],
+        "back": [(hx, hy, -hz), (-hx, hy, -hz), (-hx, -hy, -hz), (hx, -hy, -hz)],
+        "right": [(-hx, hy, -hz), (-hx, hy, hz), (-hx, -hy, hz), (-hx, -hy, -hz)],
+        "left": [(hx, hy, hz), (hx, hy, -hz), (hx, -hy, -hz), (hx, -hy, hz)],
+        "top": [(-hx, hy, -hz), (hx, hy, -hz), (hx, hy, hz), (-hx, hy, hz)],
+    }[fname]
+
+
+_NORMALS = {"front": (0, 0, 1), "back": (0, 0, -1), "right": (-1, 0, 0),
+            "left": (1, 0, 0), "top": (0, 1, 0)}
+
+
+def render_skin(skin, S, K=48, swing=14.0, ss=2):
+    """Pre-render K frames of the skin turning around, with a walking swing.
+    S = pixels per skin pixel. Returns a list of RGBA frames (PW x PH)."""
+    PW, PH = int(40 * S), int(38 * S)
+    slim = is_slim(skin)
+    prepared = []
+    for name, c, (w, h, dd), uv0, uv1, pivot, sgn, infl in _parts(slim):
+        for layer, (uv, g) in enumerate(((uv0, 0.0), (uv1, infl))):
+            u, v = uv
+            rects = {
+                "right": (u, v + dd, u + dd, v + dd + h),
+                "front": (u + dd, v + dd, u + dd + w, v + dd + h),
+                "left": (u + dd + w, v + dd, u + 2 * dd + w, v + dd + h),
+                "back": (u + 2 * dd + w, v + dd, u + 2 * dd + 2 * w, v + dd + h),
+                "top": (u + dd, v, u + dd + w, v + dd),
+            }
+            hx, hy, hz = w / 2 + g, h / 2 + g, dd / 2 + g
+            for fname, rect in rects.items():
+                tex = skin.crop(rect)
+                if tex.getextrema()[3][1] == 0:
+                    continue
+                corners = [(c[0] + ox, c[1] + oy, c[2] + oz)
+                           for ox, oy, oz in _face_corners(fname, hx, hy, hz)]
+                prepared.append((tex, corners, _NORMALS[fname], pivot, sgn, layer))
+
+    D, pitch = 90.0, math.radians(11)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    light = (-0.35, 0.75, 0.55)
+    ln = math.sqrt(sum(x * x for x in light))
+    light = tuple(x / ln for x in light)
+    cx0, cy0, sc = PW * ss / 2, PH * ss / 2, S * ss
+    frames = []
+    for k in range(K):
+        phi = 2 * math.pi * k / K
+        cphi, sphi = math.cos(phi), math.sin(phi)
+        sw = math.sin(2 * math.pi * 3 * k / K)
+        out = Image.new("RGBA", (PW * ss, PH * ss), (0, 0, 0, 0))
+        queue = []
+        for tex, corners, n, pivot, sgn, layer in prepared:
+            theta = math.radians(swing * sw * sgn) if pivot else 0.0
+            ct, st = math.cos(theta), math.sin(theta)
+            nx, ny, nz = n
+            ny, nz = ny * ct - nz * st, ny * st + nz * ct
+            nx, nz = nx * cphi + nz * sphi, -nx * sphi + nz * cphi
+            ny, nz = ny * cp - nz * sp, ny * sp + nz * cp
+            pts = []
+            for x, y, z in corners:
+                if pivot:
+                    py, pz = pivot[1], pivot[2]
+                    y0, z0 = y - py, z - pz
+                    y, z = py + y0 * ct - z0 * st, pz + y0 * st + z0 * ct
+                y -= 16
+                x, z = x * cphi + z * sphi, -x * sphi + z * cphi
+                y, z = y * cp - z * sp, y * sp + z * cp
+                pts.append((x, y, z))
+            fx = sum(p[0] for p in pts) / 4
+            fy = sum(p[1] for p in pts) / 4
+            fz = sum(p[2] for p in pts) / 4
+            if nx * -fx + ny * -fy + nz * (D - fz) <= 0:
+                continue                                     # facing away from the camera
+            lum = max(0.0, nx * light[0] + ny * light[1] + nz * light[2])
+            queue.append((fz + layer * 0.05, tex, pts, int(255 * (0.52 + 0.48 * lum))))
+        queue.sort(key=lambda q: q[0])
+        for _, tex, pts, shade in queue:
+            dst = []
+            for x, y, z in pts:
+                s = sc * D / (D - z)
+                dst.append((cx0 + x * s, cy0 - y * s))
+            xs, ys = [p[0] for p in dst], [p[1] for p in dst]
+            minx, miny = int(math.floor(min(xs))), int(math.floor(min(ys)))
+            bw, bh = int(math.ceil(max(xs))) - minx + 1, int(math.ceil(max(ys))) - miny + 1
+            if bw <= 0 or bh <= 0 or bw > 4000 or bh > 4000:
+                continue
+            tw, th = tex.size
+            co = _homography([(px - minx, py - miny) for px, py in dst],
+                             [(0, 0), (tw, 0), (tw, th), (0, th)])
+            if co is None:
+                continue
+            lit = ImageChops.multiply(tex, Image.new("RGBA", tex.size, (shade, shade, shade, 255)))
+            patch = lit.transform((bw, bh), PERSPECTIVE, co, Image.NEAREST)
+            out.paste(patch, (minx, miny), patch)
+        frames.append(out.resize((PW, PH), Image.LANCZOS))
+    return frames
+
+
+# ------------------------------------------------------------------ hero background
+def scene_layout(w, h):
+    """Pixels-per-unit for the character and the y of the platform."""
+    S = max(4.0, min((h - 260) / 32.0, 15.0))
+    feet = int(min(h - 150, h * 0.44 + 16 * S))
+    return S, feet
+
+
+def make_scene_frames(w, h, n=10):
+    """Quiet slate-coloured stage: faint slabs, soft spotlight, grain, platform, slow motes."""
+    S, feet = scene_layout(w, h)
+    cx = w / 2
+    g = Image.linear_gradient("L").resize((w, h))
+    base = ImageOps.colorize(g, black=(15, 20, 28), white=(10, 13, 19)).convert("RGBA")
+
+    sw, sh = max(1, w // 4), max(1, h // 4)                      # spotlight (cheap blur)
+    spot = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    ImageDraw.Draw(spot).ellipse((sw * 0.5 - sw * 0.30, sh * 0.30 - sh * 0.30,
+                                  sw * 0.5 + sw * 0.30, feet / 4 + sh * 0.05),
+                                 fill=(70, 96, 128, 120))
+    base.alpha_composite(spot.filter(ImageFilter.GaussianBlur(22)).resize((w, h), Image.BILINEAR))
+
+    ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))                  # two very faint slate slabs
+    d = ImageDraw.Draw(ov)
+    sl = int(w * 0.30)
+    d.polygon([(-20, h * 0.62), (sl, h * 0.40), (sl + w * 0.12, h * 0.40), (w * 0.12, h * 0.62)],
+              fill=(255, 255, 255, 5), outline=(255, 255, 255, 14))
+    d.polygon([(w + 20, h * 0.30), (w - sl, h * 0.52), (w - sl - w * 0.12, h * 0.52),
+               (w - w * 0.12 + 20, h * 0.30)], fill=(255, 255, 255, 5), outline=(255, 255, 255, 14))
+    base.alpha_composite(ov)
+
+    shadow = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))            # platform
+    ImageDraw.Draw(shadow).ellipse(((cx - 15 * S) / 4, (feet - 2 * S) / 4,
+                                    (cx + 15 * S) / 4, (feet + 2.6 * S) / 4), fill=(0, 0, 0, 190))
+    base.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(5)).resize((w, h), Image.BILINEAR))
+    rd = ImageDraw.Draw(base)                                    # opaque, pre-blended colours
+    rd.ellipse((cx - 13 * S, feet - 1.6 * S, cx + 13 * S, feet + 2.2 * S),
+               outline=(40, 47, 58, 255), width=1)
+    rd.ellipse((cx - 9 * S, feet - 1.0 * S, cx + 9 * S, feet + 1.5 * S),
+               outline=(30, 70, 102, 255), width=1)
+
+    noise = Image.effect_noise((w, h), 26)                         # film grain
+    base.alpha_composite(Image.merge("RGBA", (noise, noise, noise, Image.new("L", (w, h), 9))))
+
     mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=18, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=12, fill=255)
+    base.putalpha(mask)
+    ImageDraw.Draw(base).rounded_rectangle((0, 0, w - 1, h - 1), radius=12,
+                                           outline=hex2rgb(LINE) + (255,), width=1)
+
+    rnd = random.Random(7)
+    motes = [(rnd.randint(24, w - 24), rnd.randint(24, h - 24), rnd.choice((1, 1, 2)),
+              rnd.random() * 6.283) for _ in range(16)]
     frames = []
     for i in range(n):
         ph = 2 * math.pi * i / n
         fr = base.copy()
-        d = ImageDraw.Draw(fr, "RGBA")
-        ring = int(55 + 55 * (1 + math.sin(ph)) / 2)
-        d.ellipse((cx - 135, feet - 2, cx + 135, feet + 24), outline=(25, 181, 255, ring), width=2)
-        for x, y, r, p in sparks:
-            a = max(15, int(75 + 85 * math.sin(ph + p)))
-            xx, yy = x + 5 * math.sin(ph + p * 1.7), y + 5 * math.cos(ph + p)
-            d.ellipse((xx - r, yy - r, xx + r, yy + r), fill=(130, 220, 255, a))
-        fr.putalpha(mask)
+        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(layer)
+        for x, y, r, p in motes:
+            a = max(8, int(40 + 40 * math.sin(ph + p)))
+            xx, yy = x + 4 * math.sin(ph + p * 1.7), y + 4 * math.cos(ph + p)
+            dr.ellipse((xx - r, yy - r, xx + r, yy + r), fill=(200, 220, 240, a))
+        fr.alpha_composite(layer)
         frames.append(fr)
     return frames
+
+
+# ------------------------------------------------------------------ animated widgets
+class FxButton(ctk.CTkButton):
+    """Button whose colour glides between normal and hover instead of snapping."""
+
+    def __init__(self, master, base, hover, **kw):
+        kw.pop("hover", None)
+        super().__init__(master, fg_color=base, hover=False, **kw)
+        self._fx_base, self._fx_hover = base, hover
+        self._fx_t, self._fx_dir, self._fx_job = 0.0, 0, None
+        self.bind("<Enter>", lambda e: self._fx_go(1), add="+")
+        self.bind("<Leave>", lambda e: self._fx_go(0), add="+")
+
+    def _fx_go(self, d):
+        if getattr(self, "fx_lock", False):
+            return
+        self._fx_dir = d
+        if self._fx_job is None:
+            self._fx_step()
+
+    def _fx_step(self):
+        self._fx_job = None
+        try:
+            self._fx_t = min(1.0, self._fx_t + 0.3) if self._fx_dir else max(0.0, self._fx_t - 0.22)
+            self.configure(fg_color=lerp_color(self._fx_base, self._fx_hover, self._fx_t))
+        except Exception:
+            return
+        if (self._fx_dir and self._fx_t < 1) or (not self._fx_dir and self._fx_t > 0):
+            self._fx_job = self.after(16, self._fx_step)
+
+
+def add_hover(frame, base=LINE, hi=ACCENT_DK):
+    """Card border lights up while the pointer is over it."""
+    def enter(e):
+        safe(frame, border_color=hi)
+
+    def leave(e):
+        try:
+            x, y = frame.winfo_pointerxy()
+            w = frame.winfo_containing(x, y)
+            while w is not None and w is not frame:
+                w = w.master
+            if w is frame:
+                return
+        except Exception:
+            pass
+        safe(frame, border_color=base)
+    frame.bind("<Enter>", enter, add="+")
+    frame.bind("<Leave>", leave, add="+")
 
 
 # ------------------------------------------------------------------ app
@@ -230,8 +549,8 @@ class Slate(ctk.CTk):
         super().__init__()
         ctk.set_appearance_mode("dark")
         self.title(APP_NAME)
-        self.geometry("1100x680")
-        self.resizable(False, False)
+        self.geometry("1180x720")
+        self.minsize(1040, 660)
         self.configure(fg_color=BG)
         try:
             self.iconbitmap(res("assets/logo.ico"))
@@ -241,186 +560,452 @@ class Slate(ctk.CTk):
         self.accts = load_accts()
         self.busy = False
         self.login_lock = threading.Lock()
-        self.frames, self.fi, self.page = [], 0, "home"
+        self.fullscreen = False
+        self.page = "home"
         self._browsed, self._max = False, 1
         self.page_no, self.total = 0, 0
+        # hero / skin state
+        self.skin_sel = self.cfg.get("skin", {"kind": "account"})
+        self.custom_skins = [p for p in self.cfg.get("custom_skins", []) if Path(p).exists()]
+        self.skin_img = default_skin()
+        self.thumbs = {}
+        self.bg_photos, self.sk_photos = [], []
+        self.scene_gen = self.skin_gen = 0
+        self.cv_w = self.cv_h = 0
+        self._rs_job = None
+        self.kf, self.last_idx, self.bi, self.tick_n = 0.0, -1, 0, 0
+        self.dragging, self.resume_at, self.drag_x, self.drag_k0 = False, 0.0, 0, 0.0
+        self.ind_y = 100.0
 
         self.build_sidebar()
         self.main = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
         self.main.pack(side="right", fill="both", expand=True)
         self.pages = {"home": self.build_home(), "mods": self.build_mods(),
                       "browse": self.build_browse(), "settings": self.build_settings()}
-        self.show("home")
-        self.refresh_acct_ui(first=True)
+        self.show("home", animate=False)
+        self.bind("<F11>", self.toggle_full)
+        self.bind("<Escape>", self.exit_full)
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.sb.bind("<Configure>", lambda e: self.after(60, lambda: self.move_ind(self.page, False)))
+        self.refresh_acct_ui()
         threading.Thread(target=self.load_versions, daemon=True).start()
+        threading.Thread(target=self.load_thumbs, daemon=True).start()
         self.tick()
 
     # ---------- shell
     def build_sidebar(self):
-        sb = ctk.CTkFrame(self, width=76, fg_color=SIDE, corner_radius=0)
+        sb = ctk.CTkFrame(self, width=72, fg_color=SIDE, corner_radius=0)
         sb.pack(side="left", fill="y")
         sb.pack_propagate(False)
-        logo = ctk.CTkImage(Image.open(res("assets/logo.png")), size=(46, 46))
-        ctk.CTkLabel(sb, image=logo, text="").pack(pady=(18, 20))
-        self.nav = {}
-        for key, glyph, side in (("home", "⌂", "top"), ("mods", "▦", "top"),
-                                 ("browse", "⬇", "top"), ("settings", "⚙", "bottom")):
-            b = ctk.CTkButton(sb, text=glyph, width=52, height=52, corner_radius=14,
-                              font=("Segoe UI Symbol", 22), fg_color="transparent",
-                              hover_color=PANEL2, text_color=MUTED,
-                              command=lambda k=key: self.show(k))
-            b.pack(side=side, pady=4 if side == "top" else 16)
-            self.nav[key] = b
+        self.sb = sb
+        logo = ctk.CTkImage(Image.open(res("assets/logo.png")), size=(40, 40))
+        ctk.CTkLabel(sb, image=logo, text="").pack(pady=(18, 18))
+        self.icons = {n: {"mute": ctk.CTkImage(make_icon(n, MUTED), size=(26, 26)),
+                          "act": ctk.CTkImage(make_icon(n, ACCENT), size=(26, 26))}
+                      for n in ("home", "mods", "browse", "settings", "full")}
 
-    def show(self, key):
-        self.page = key
+        def nav_btn(key, side, cmd, pady):
+            b = ctk.CTkButton(sb, text="", image=self.icons[key]["mute"], width=46, height=46,
+                              corner_radius=10, fg_color="transparent", hover_color=PANEL2,
+                              command=cmd)
+            b.pack(side=side, pady=pady)
+            return b
+        self.nav = {}
+        for key in ("home", "mods", "browse"):
+            self.nav[key] = nav_btn(key, "top", lambda k=key: self.show(k), 4)
+        self.nav["settings"] = nav_btn("settings", "bottom", lambda: self.show("settings"), (4, 16))
+        self.full_btn = nav_btn("full", "bottom", self.toggle_full, 4)
+        self.nav_ind = ctk.CTkFrame(sb, width=3, height=22, fg_color=ACCENT, corner_radius=2)
+        self.nav_ind.place(x=0, y=100)
+
+    def show(self, key, animate=True):
+        old, self.page = self.page, key
+        for k, b in self.nav.items():
+            b.configure(image=self.icons[k]["act" if k == key else "mute"],
+                        fg_color=PANEL if k == key else "transparent")
         for k, p in self.pages.items():
-            p.pack_forget()
-            self.nav[k].configure(fg_color=PANEL2 if k == key else "transparent",
-                                  text_color=ACCENT if k == key else MUTED)
-        self.pages[key].pack(fill="both", expand=True)
+            if k != key:
+                p.place_forget()
+        page = self.pages[key]
+        moving = animate and key != old
+        page.place(x=40 if moving else 0, y=0, relwidth=1, relheight=1)
+        if moving:
+            self.slide(page, 40.0)
+        self.move_ind(key, moving)
         if key == "browse" and not self._browsed:
             self._browsed = True
             self.search(True)
+
+    def slide(self, page, off):
+        if self.pages.get(self.page) is not page:
+            return
+        off *= 0.55
+        if off < 1:
+            page.place(x=0, y=0, relwidth=1, relheight=1)
+            return
+        page.place(x=int(off), y=0, relwidth=1, relheight=1)
+        self.after(16, lambda: self.slide(page, off))
+
+    def move_ind(self, key, animate=True):
+        try:
+            b = self.nav[key]
+            self.update_idletasks()
+            target = b.winfo_y() + b.winfo_height() // 2 - 11
+        except Exception:
+            return
+        if not animate:
+            self.ind_y = float(target)
+            self.nav_ind.place(x=0, y=target)
+            return
+        self._ind_anim(target)
+
+    def _ind_anim(self, target):
+        d = target - self.ind_y
+        self.ind_y = float(target) if abs(d) < 2 else self.ind_y + d * 0.4
+        self.nav_ind.place(x=0, y=int(self.ind_y))
+        if self.ind_y != target:
+            self.after(16, lambda: self._ind_anim(target))
+
+    def toggle_full(self, e=None):
+        self.fullscreen = not self.fullscreen
+        self.attributes("-fullscreen", self.fullscreen)
+
+    def exit_full(self, e=None):
+        if self.fullscreen:
+            self.fullscreen = False
+            self.attributes("-fullscreen", False)
+
+    def on_close(self):
+        try:
+            self.sync_cfg()
+        except Exception:
+            pass
+        self.destroy()
 
     def new_page(self):
         return ctk.CTkFrame(self.main, fg_color=BG)
 
     def heading(self, parent, title, sub=None):
-        ctk.CTkLabel(parent, text=title, font=("Segoe UI", 26, "bold"),
-                     text_color=TEXT).pack(anchor="w", padx=28, pady=(24, 0 if sub else 10))
+        ctk.CTkLabel(parent, text=title, font=(HFONT, 24), text_color=TEXT
+                     ).pack(anchor="w", padx=28, pady=(24, 0 if sub else 10))
         if sub:
             ctk.CTkLabel(parent, text=sub, font=("Segoe UI", 12), text_color=MUTED
                          ).pack(anchor="w", padx=28, pady=(0, 10))
 
     def box(self, parent):
-        return ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=14,
-                            border_width=1, border_color=PANEL2)
+        return ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=10,
+                            border_width=1, border_color=LINE)
 
     # ---------- home
     def build_home(self):
         f = self.new_page()
-        f.grid_columnconfigure(1, weight=1)
-        hero = ctk.CTkFrame(f, fg_color=HERO_BG, corner_radius=18, width=HW, height=HH,
-                            border_width=1, border_color=PANEL2)
-        hero.grid(row=0, column=0, padx=(24, 12), pady=24, sticky="n")
-        hero.grid_propagate(False)
-        hero.pack_propagate(False)
-        self.scene_lbl = ctk.CTkLabel(hero, text="", fg_color="transparent")
-        self.scene_lbl.place(x=0, y=0)
+        f.grid_columnconfigure(0, weight=1)
+        f.grid_rowconfigure(0, weight=1)
+        self.cv = tk.Canvas(f, bg=BG, highlightthickness=0, bd=0)
+        self.cv.grid(row=0, column=0, padx=(22, 10), pady=22, sticky="nsew")
+        self.cv_bg = self.cv.create_image(0, 0, anchor="nw")
+        self.cv_skin = self.cv.create_image(0, 0, anchor="center")
+        self.cv.bind("<Configure>", self.on_cv_resize)
+        self.cv.bind("<ButtonPress-1>", self.drag_start)
+        self.cv.bind("<B1-Motion>", self.drag_move)
+        self.cv.bind("<ButtonRelease-1>", self.drag_end)
 
         self.acct_menu = ctk.CTkOptionMenu(
-            hero, values=["＋ Sign in"], width=236, height=38, corner_radius=10,
-            fg_color="#0A1424", button_color=ACCENT_DK, button_hover_color=ACCENT,
+            self.cv, values=["Sign in with Microsoft"], width=240, height=38, corner_radius=8,
+            fg_color=PANEL2, button_color=LINE, button_hover_color=ACCENT_DK,
             dropdown_fg_color=PANEL, dropdown_hover_color=PANEL2, text_color=TEXT,
-            font=("Segoe UI", 14, "bold"), dynamic_resizing=False, command=self.on_acct_pick)
-        self.acct_menu.place(relx=0.5, y=30, anchor="n")
+            font=(HFONT, 14), dropdown_font=("Segoe UI", 13), dynamic_resizing=False,
+            bg_color=TOP_BG, command=self.on_acct_pick)
+        self.acct_menu.place(relx=0.5, y=24, anchor="n")
+        ctk.CTkLabel(self.cv, text="Drag the character to rotate it", text_color=MUTED,
+                     font=("Segoe UI", 11), fg_color=TOP_BG).place(relx=1.0, x=-18, y=18, anchor="ne")
 
-        self.launch_btn = ctk.CTkButton(
-            hero, text="LAUNCH GAME", width=282, height=58, corner_radius=12,
-            font=("Segoe UI", 19, "bold"), fg_color=ACCENT, hover_color=ACCENT_HI,
-            text_color="#021018", command=self.play)
-        self.launch_btn.place(x=(HW - 382) // 2, y=478)
+        self.launch_btn = FxButton(
+            self.cv, ACCENT, ACCENT_HI, text="LAUNCH", width=272, height=56, corner_radius=8,
+            font=(HFONT, 18), text_color="#04131E", text_color_disabled="#D6ECFA",
+            bg_color=BOT_BG, command=self.play)
+        self.launch_btn.place(relx=0.5, x=-206, rely=1.0, y=-124, anchor="nw")
         self.version = ctk.CTkOptionMenu(
-            hero, values=["loading..."], width=94, height=58, corner_radius=12,
-            fg_color=ACCENT_DK, button_color=ACCENT_DK, button_hover_color=ACCENT,
-            dropdown_fg_color=PANEL, font=("Segoe UI", 12, "bold"), dynamic_resizing=False)
-        self.version.place(x=(HW - 382) // 2 + 288, y=478)
-        self.status = ctk.CTkLabel(hero, text="Fabric  •  performance mods", text_color=MUTED,
-                                   font=("Segoe UI", 11), wraplength=560, fg_color="transparent")
-        self.status.place(relx=0.5, y=548, anchor="n")
-        self.bar = ctk.CTkProgressBar(hero, progress_color=ACCENT, fg_color=PANEL2,
-                                      height=6, width=420)
+            self.cv, values=["loading..."], width=132, height=56, corner_radius=8,
+            fg_color=PANEL2, button_color=LINE, button_hover_color=ACCENT_DK,
+            dropdown_fg_color=PANEL, dropdown_hover_color=PANEL2, text_color=TEXT,
+            font=(HFONT, 14), dynamic_resizing=False, bg_color=BOT_BG)
+        self.version.place(relx=0.5, x=74, rely=1.0, y=-124, anchor="nw")
+        self.status = ctk.CTkLabel(self.cv, text="Fabric  +  performance mods", text_color=MUTED,
+                                   font=("Segoe UI", 11), wraplength=520, fg_color=BOT_BG)
+        self.status.place(relx=0.5, rely=1.0, y=-56, anchor="n")
+        self.bar = ctk.CTkProgressBar(self.cv, progress_color=ACCENT, fg_color=PANEL2,
+                                      height=4, width=412, bg_color=BOT_BG)
         self.bar.set(0)
-        self.bar.place(relx=0.5, y=580, anchor="n")
+        self.bar.place(relx=0.5, rely=1.0, y=-28, anchor="n")
 
-        right = ctk.CTkFrame(f, fg_color="transparent")
-        right.grid(row=0, column=1, padx=(0, 24), pady=24, sticky="new")
+        right = ctk.CTkFrame(f, fg_color="transparent", width=330)
+        right.grid(row=0, column=1, padx=(0, 22), pady=22, sticky="ns")
+        right.pack_propagate(False)
 
-        acc = self.box(right)
-        acc.pack(fill="x", pady=(0, 12))
-        ctk.CTkLabel(acc, text="ACCOUNT", font=("Segoe UI", 10, "bold"), text_color=ACCENT
+        self.skins_card = self.box(right)
+        self.skins_card.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(self.skins_card, text="Skin", font=(HFONT, 16), text_color=TEXT
                      ).pack(anchor="w", padx=18, pady=(14, 0))
-        self.acc_name = ctk.CTkLabel(acc, text="Not signed in", font=("Segoe UI", 18, "bold"),
-                                     text_color=TEXT)
-        self.acc_name.pack(anchor="w", padx=18)
-        self.acc_sub = ctk.CTkLabel(acc, text="Sign in to play Minecraft", font=("Segoe UI", 11),
-                                    text_color=MUTED)
-        self.acc_sub.pack(anchor="w", padx=18)
-        row = ctk.CTkFrame(acc, fg_color="transparent")
-        row.pack(fill="x", padx=18, pady=(10, 16))
-        row.grid_columnconfigure(0, weight=1)
-        ctk.CTkButton(row, text="＋ Add account", height=34, corner_radius=10,
-                      fg_color=ACCENT_DK, hover_color=ACCENT, font=("Segoe UI", 12, "bold"),
-                      command=self.add_account_click).grid(row=0, column=0, sticky="ew")
-        ctk.CTkButton(row, text="Remove", width=76, height=34, corner_radius=10,
-                      fg_color=PANEL2, hover_color=DANGER, font=("Segoe UI", 12),
-                      command=self.remove_account).grid(row=0, column=1, padx=(8, 0))
+        self.skin_grid = ctk.CTkFrame(self.skins_card, fg_color="transparent")
+        self.skin_grid.pack(anchor="w", padx=14, pady=(8, 0))
+        ctk.CTkLabel(self.skins_card, text="Preview only. Apply it to your account so other "
+                     "players see it too.", text_color=MUTED, font=("Segoe UI", 11),
+                     wraplength=270, justify="left").pack(anchor="w", padx=18, pady=(6, 0))
+        FxButton(self.skins_card, PANEL2, LINE, text="Apply to my account", height=34,
+                 corner_radius=8, font=("Segoe UI", 12), text_color=TEXT,
+                 command=self.apply_skin_account).pack(fill="x", padx=18, pady=(10, 16))
 
-        dis = self.box(right)
-        dis.pack(fill="x", pady=(0, 12))
-        ctk.CTkLabel(dis, text="DISCOVER", font=("Segoe UI", 10, "bold"), text_color=ACCENT
-                     ).pack(anchor="w", padx=18, pady=(14, 6))
-        self.pop_kind = ctk.CTkSegmentedButton(
-            dis, values=["Mods", "Packs", "Shaders"], fg_color=PANEL2, selected_color=ACCENT_DK,
-            selected_hover_color=ACCENT, unselected_color=PANEL2, unselected_hover_color=PANEL,
-            command=lambda _: self.load_popular())
-        self.pop_kind.set("Mods")
-        self.pop_kind.pack(fill="x", padx=14)
-        self.pop_box = ctk.CTkFrame(dis, fg_color="transparent")
-        self.pop_box.pack(fill="x", padx=10, pady=(6, 0))
-        ctk.CTkButton(dis, text="See everything  →", height=30, fg_color="transparent",
-                      hover_color=PANEL2, text_color=ACCENT, font=("Segoe UI", 12),
-                      command=lambda: self.show("browse")).pack(fill="x", padx=14, pady=(2, 10))
-
-        if DISCORD_URL:
-            dc = self.box(right)
-            dc.pack(fill="x", pady=(0, 12))
-            ctk.CTkLabel(dc, text="Join our Discord", font=("Segoe UI", 15, "bold"),
-                         text_color=TEXT).pack(anchor="w", padx=18, pady=(14, 0))
-            ctk.CTkButton(dc, text="Join", height=32, corner_radius=10, fg_color="#5865F2",
-                          hover_color="#7983F5", command=lambda: webbrowser.open(DISCORD_URL)
-                          ).pack(fill="x", padx=18, pady=(8, 14))
+        self.signin_card = self.box(right)
+        self.signin_card.pack(fill="x", pady=(0, 12), before=self.skins_card)
+        ctk.CTkLabel(self.signin_card, text="Sign in to play", font=(HFONT, 16), text_color=TEXT
+                     ).pack(anchor="w", padx=18, pady=(14, 0))
+        ctk.CTkLabel(self.signin_card, text="Use the Microsoft account that owns Minecraft "
+                     "Java Edition.", text_color=MUTED, font=("Segoe UI", 11), wraplength=270,
+                     justify="left").pack(anchor="w", padx=18, pady=(2, 0))
+        FxButton(self.signin_card, ACCENT_DK, ACCENT, text="Sign in with Microsoft", height=36,
+                 corner_radius=8, font=("Segoe UI Semibold", 13), text_color=TEXT,
+                 command=self.add_account_click).pack(fill="x", padx=18, pady=(10, 16))
 
         qa = ctk.CTkFrame(right, fg_color="transparent")
         qa.pack(fill="x")
         qa.grid_columnconfigure((0, 1), weight=1)
-        ctk.CTkButton(qa, text="▦  Core mods", height=36, corner_radius=10, fg_color=PANEL,
-                      hover_color=PANEL2, border_width=1, border_color=PANEL2,
-                      command=lambda: self.show("mods")).grid(row=0, column=0, sticky="ew", padx=(0, 6))
-        ctk.CTkButton(qa, text="📁  Folder", height=36, corner_radius=10, fg_color=PANEL,
-                      hover_color=PANEL2, border_width=1, border_color=PANEL2,
-                      command=lambda: open_path(ROOT)).grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        for i, (text, cmd) in enumerate((("Core mods", lambda: self.show("mods")),
+                                         ("Game folder", lambda: open_path(ROOT)))):
+            FxButton(qa, PANEL, PANEL2, text=text, height=36, corner_radius=8, border_width=1,
+                     border_color=LINE, text_color=TEXT, font=("Segoe UI", 12), command=cmd
+                     ).grid(row=0, column=i, sticky="ew", padx=(0, 6) if i == 0 else (6, 0))
+        if DISCORD_URL:
+            FxButton(right, "#4752C4", "#5865F2", text="Join our Discord", height=36,
+                     corner_radius=8, font=("Segoe UI Semibold", 12), text_color="white",
+                     command=lambda: webbrowser.open(DISCORD_URL)).pack(fill="x", pady=(8, 0))
         return f
 
-    # ---------- animated scene
-    def build_scene(self, skin):
-        frames = make_frames(make_base(HW, HH, skin))
-        self.after(0, lambda: self.install_frames(frames))
+    # ---------- hero scene (background + rotating 3D character)
+    def on_cv_resize(self, e):
+        w, h = e.width, e.height
+        if w < 400 or h < 400 or (w, h) == (self.cv_w, self.cv_h):
+            return
+        self.cv_w, self.cv_h = w, h
+        if self._rs_job:
+            self.after_cancel(self._rs_job)
+        self._rs_job = self.after(250, self.rebuild_scene)
 
-    def install_frames(self, frames):
-        self.frames = [ctk.CTkImage(fr, size=(HW, HH)) for fr in frames]
-        self.fi = 0
-        self.scene_lbl.configure(image=self.frames[0])
+    def rebuild_scene(self):
+        self._rs_job = None
+        w, h = self.cv_w, self.cv_h
+        self.scene_gen += 1
+        gen = self.scene_gen
+
+        def work():
+            try:
+                frames = make_scene_frames(w, h)
+            except Exception:
+                APP_LOG.write_text(traceback.format_exc())
+                return
+            self.after(0, lambda: self.install_bg(frames, gen))
+        threading.Thread(target=work, daemon=True).start()
+        self.build_skin_frames()
+
+    def install_bg(self, frames, gen):
+        if gen != self.scene_gen:
+            return
+        self.bg_photos = [ImageTk.PhotoImage(fr) for fr in frames]
+        self.bi = 0
+        self.cv.itemconfigure(self.cv_bg, image=self.bg_photos[0])
+
+    def build_skin_frames(self):
+        if self.cv_h < 400:
+            return
+        self.skin_gen += 1
+        gen = self.skin_gen
+        w, h = self.cv_w, self.cv_h
+        skin = self.skin_img.copy()
+        S, feet = scene_layout(w, h)
+
+        def work():
+            try:
+                frames = render_skin(skin, S)
+            except Exception:
+                APP_LOG.write_text(traceback.format_exc())
+                return
+            self.after(0, lambda: self.install_skin(frames, gen, w, S, feet))
+        threading.Thread(target=work, daemon=True).start()
+
+    def install_skin(self, frames, gen, w, S, feet):
+        if gen != self.skin_gen:
+            return
+        self.sk_photos = [ImageTk.PhotoImage(fr) for fr in frames]
+        self.cv.coords(self.cv_skin, w / 2, feet - 16.1 * S)
+        self.last_idx = -1
+        self.cv.itemconfigure(self.cv_skin, image=self.sk_photos[int(self.kf) % len(self.sk_photos)])
+
+    def drag_start(self, e):
+        self.dragging, self.drag_x, self.drag_k0 = True, e.x, self.kf
+
+    def drag_move(self, e):
+        if self.dragging and self.sk_photos:
+            self.kf = (self.drag_k0 + (e.x - self.drag_x) / 5.0) % len(self.sk_photos)
+
+    def drag_end(self, e):
+        self.dragging = False
+        self.resume_at = time.time() + 1.5
 
     def tick(self):
         try:
-            if self.frames and self.page == "home" and self.anim_var.get():
-                self.fi = (self.fi + 1) % len(self.frames)
-                self.scene_lbl.configure(image=self.frames[self.fi])
+            if self.page == "home":
+                n = len(self.sk_photos)
+                if n:
+                    if not self.dragging and time.time() >= self.resume_at and self.anim_var.get():
+                        self.kf = (self.kf + 0.7) % n
+                    idx = int(self.kf) % n
+                    if idx != self.last_idx:
+                        self.last_idx = idx
+                        self.cv.itemconfigure(self.cv_skin, image=self.sk_photos[idx])
+                if self.bg_photos and self.anim_var.get():
+                    self.tick_n += 1
+                    if self.tick_n % 3 == 0:
+                        self.bi = (self.bi + 1) % len(self.bg_photos)
+                        self.cv.itemconfigure(self.cv_bg, image=self.bg_photos[self.bi])
         except Exception:
             pass
-        self.after(120, self.tick)
+        self.after(80, self.tick)
 
-    def fetch_skin(self, name):
-        skin = None
+    # ---------- skins
+    def save_cfg(self):
         try:
-            r = requests.get(f"https://minotar.net/armor/body/{name}/300.png",
-                             headers=HEADERS, timeout=10)
-            skin = Image.open(io.BytesIO(r.content)).convert("RGBA")
+            CFG.write_text(json.dumps(self.cfg))
         except Exception:
             pass
-        self.build_scene(skin)
+
+    def load_thumbs(self):
+        for label, name in PRESETS:
+            img = get_preset(name)
+            if img is not None:
+                self.thumbs[name] = head_icon(img)
+        for p in self.custom_skins:
+            try:
+                self.thumbs[p] = head_icon(normalize_skin(Image.open(p)))
+            except Exception:
+                pass
+        self.load_my_thumb()
+        self.after(0, self.render_skin_grid)
+
+    def load_my_thumb(self):
+        a = self.active()
+        if a:
+            img = fetch_skin_png(a["name"], a["id"])
+            if img is not None:
+                self.thumbs["__me__"] = head_icon(img)
+
+    def render_skin_grid(self):
+        for w in self.skin_grid.winfo_children():
+            w.destroy()
+        tiles = []
+        if self.active():
+            tiles.append(({"kind": "account"}, "Me", "__me__"))
+        for label, name in PRESETS:
+            tiles.append(({"kind": "preset", "name": name}, label, name))
+        for p in self.custom_skins:
+            tiles.append(({"kind": "file", "path": p}, Path(p).stem[-4:], p))
+        for i, (sel, label, key) in enumerate(tiles):
+            img = self.thumbs.get(key)
+            ci = ctk.CTkImage(img, size=(34, 34)) if img is not None else None
+            ctk.CTkButton(
+                self.skin_grid, text="" if ci else label[:3], image=ci, width=48, height=48,
+                corner_radius=8, fg_color=PANEL2, hover_color=LINE, border_width=2,
+                border_color=ACCENT if sel == self.skin_sel else PANEL2, font=("Segoe UI", 11),
+                text_color=MUTED, command=lambda s=sel: self.choose_skin(s)
+            ).grid(row=i // 5, column=i % 5, padx=3, pady=3)
+        n = len(tiles)
+        ctk.CTkButton(self.skin_grid, text="+", width=48, height=48, corner_radius=8,
+                      fg_color="transparent", hover_color=PANEL2, border_width=1,
+                      border_color=LINE, font=(HFONT, 20), text_color=MUTED,
+                      command=self.import_skin).grid(row=n // 5, column=n % 5, padx=3, pady=3)
+
+    def choose_skin(self, sel):
+        self.skin_sel = sel
+        self.cfg["skin"] = sel
+        self.save_cfg()
+        self.render_skin_grid()
+        self.load_selected_skin()
+
+    def load_selected_skin(self):
+        sel = dict(self.skin_sel)
+
+        def work():
+            img = None
+            try:
+                if sel.get("kind") == "account":
+                    a = self.active()
+                    if a:
+                        img = fetch_skin_png(a["name"], a["id"])
+                        if img is not None:
+                            self.thumbs["__me__"] = head_icon(img)
+                elif sel.get("kind") == "preset":
+                    img = get_preset(sel["name"])
+                elif sel.get("kind") == "file":
+                    img = normalize_skin(Image.open(sel["path"]))
+            except Exception:
+                img = None
+            self.after(0, lambda: self.set_skin(img if img is not None else default_skin()))
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_skin(self, img):
+        self.skin_img = img
+        self.build_skin_frames()
+
+    def import_skin(self):
+        path = filedialog.askopenfilename(title="Choose a skin (.png)",
+                                          filetypes=[("PNG skin", "*.png")])
+        if not path:
+            return
+        try:
+            im = Image.open(path)
+            if im.width != 64 or im.height not in (32, 64):
+                raise ValueError("A Minecraft skin must be a 64x64 (or 64x32) pixel PNG.")
+            dest = SKIN_DIR / f"custom_{int(time.time())}.png"
+            im.convert("RGBA").save(dest)
+        except Exception as e:
+            messagebox.showerror("Slate Client", str(e))
+            return
+        key = str(dest)
+        self.custom_skins.append(key)
+        self.cfg["custom_skins"] = self.custom_skins
+        self.thumbs[key] = head_icon(normalize_skin(Image.open(dest)))
+        self.choose_skin({"kind": "file", "path": key})
+
+    def apply_skin_account(self):
+        if not self.active():
+            messagebox.showinfo("Slate Client", "Sign in first, then you can apply a skin.")
+            return
+        if self.skin_sel.get("kind") == "account":
+            messagebox.showinfo("Slate Client", "That already is your account's skin. "
+                                "Pick another one first.")
+            return
+        img, slim = self.skin_img.copy(), is_slim(self.skin_img)
+
+        def work():
+            try:
+                s = self.ensure_session()
+                if not s:
+                    return
+                buf = io.BytesIO()
+                img.save(buf, "PNG")
+                r = requests.post("https://api.minecraftservices.com/minecraft/profile/skins",
+                                  headers={"Authorization": f"Bearer {s['access_token']}"},
+                                  data={"variant": "slim" if slim else "classic"},
+                                  files={"file": ("skin.png", buf.getvalue(), "image/png")},
+                                  timeout=30)
+                if r.status_code == 200:
+                    self.popup("info", "Skin updated! It shows in-game after your next launch "
+                                       "(it can take a minute to appear for others).")
+                    self.after(0, lambda: self.choose_skin({"kind": "account"}))
+                else:
+                    self.popup("error", f"Could not change the skin ({r.status_code}).\n{r.text[:200]}")
+            except Exception as e:
+                self.popup("error", f"Could not change the skin:\n{e}")
+        threading.Thread(target=work, daemon=True).start()
 
     # ---------- accounts
     def active(self):
@@ -435,32 +1020,43 @@ class Slate(ctk.CTk):
             self.accts["active"] = s["id"]
         self.save_accts()
 
-    def refresh_acct_ui(self, first=False):
+    def refresh_acct_ui(self):
         accts = list(self.accts["accounts"].values())
+        if accts and not self.active():
+            self.accts["active"] = accts[0]["id"]
         a = self.active()
-        names = [x["name"] for x in accts]
-        self.acct_menu.configure(values=names + ["＋ Add account"])
-        self.acct_menu.set(a["name"] if a else "Not signed in")
-        self.acc_name.configure(text=a["name"] if a else "Not signed in")
-        n = len(accts)
-        self.acc_sub.configure(text=(f"{n} account{'s' if n != 1 else ''} saved  •  switch from the menu"
-                                     if a else "Sign in to play Minecraft"))
-        threading.Thread(target=self.fetch_skin, args=(a["name"] if a else "Steve",),
-                         daemon=True).start()
+        if accts:
+            self.acct_menu.configure(values=[x["name"] for x in accts]
+                                     + ["Add account...", "Remove this account..."])
+            self.acct_menu.set(a["name"])
+            self.signin_card.pack_forget()                 # no login card once you're signed in
+        else:
+            self.acct_menu.configure(values=["Sign in with Microsoft"])
+            self.acct_menu.set("Not signed in")
+            self.signin_card.pack(fill="x", pady=(0, 12), before=self.skins_card)
+        self.render_skin_grid()
+        if self.skin_sel.get("kind") == "account":
+            self.load_selected_skin()
+        if a:
+            threading.Thread(target=lambda: (self.load_my_thumb(),
+                                             self.after(0, self.render_skin_grid)),
+                             daemon=True).start()
 
     def on_acct_pick(self, choice):
-        if choice.startswith("＋"):
-            a = self.active()
-            self.acct_menu.set(a["name"] if a else "Not signed in")
+        a = self.active()
+        self.acct_menu.set(a["name"] if a else "Not signed in")
+        if choice in ("Add account...", "Sign in with Microsoft"):
             self.add_account_click()
-            return
-        for aid, a in self.accts["accounts"].items():
-            if a["name"] == choice and aid != self.accts.get("active"):
-                self.accts["active"] = aid
-                self.save_accts()
-                self.refresh_acct_ui()
-                self.say(f"Switched to {choice}")
-                return
+        elif choice == "Remove this account...":
+            self.remove_account()
+        else:
+            for aid, acc in self.accts["accounts"].items():
+                if acc["name"] == choice and aid != self.accts.get("active"):
+                    self.accts["active"] = aid
+                    self.save_accts()
+                    self.refresh_acct_ui()
+                    self.say(f"Switched to {choice}")
+                    return
 
     def add_account_click(self):
         if self.busy or self.login_lock.locked():
@@ -510,9 +1106,9 @@ class Slate(ctk.CTk):
                     h.send_header("Content-Type", "text/html; charset=utf-8")
                     h.end_headers()
                     h.wfile.write(
-                        b"<body style='background:#05070B;color:#19B5FF;font-family:"
+                        b"<body style='background:#0B0E13;color:#2BA6F5;font-family:"
                         b"sans-serif;text-align:center;padding-top:20vh'><h1>Slate Client"
-                        b"</h1><p style='color:#E6F4FF'>Signed in! You can close this tab "
+                        b"</h1><p style='color:#E8EDF3'>Signed in! You can close this tab "
                         b"and go back to the launcher.</p></body>")
 
                 def log_message(h, *a):
@@ -587,47 +1183,10 @@ class Slate(ctk.CTk):
     def on_ram(self, v):
         self.ram_lbl.configure(text=f"{int(v)} GB")
 
-    # ---------- discover card (home)
-    def load_popular(self):
-        ptype = {"Mods": "mod", "Packs": "resourcepack", "Shaders": "shader"}[self.pop_kind.get()]
-
-        def work():
-            try:
-                hits, _ = self.modrinth(ptype, "", "downloads", None, 0, 3, ptype == "mod")
-            except Exception:
-                hits = []
-            self.after(0, lambda: self.render_popular(hits, ptype))
-        threading.Thread(target=work, daemon=True).start()
-
-    def render_popular(self, hits, ptype):
-        for w in self.pop_box.winfo_children():
-            w.destroy()
-        icons = []
-        if not hits:
-            ctk.CTkLabel(self.pop_box, text="Nothing found for this version yet",
-                         text_color=MUTED, font=("Segoe UI", 11)).pack(pady=14)
-        for h in hits:
-            row = ctk.CTkFrame(self.pop_box, fg_color="transparent")
-            row.pack(fill="x", pady=3)
-            ic = ctk.CTkLabel(row, text="", width=36, height=36, fg_color=PANEL2, corner_radius=8)
-            ic.pack(side="left", padx=(4, 8))
-            icons.append((ic, h.get("icon_url"), 36))
-            col = ctk.CTkFrame(row, fg_color="transparent")
-            col.pack(side="left", fill="x", expand=True)
-            ctk.CTkLabel(col, text=h["title"][:22], text_color=TEXT,
-                         font=("Segoe UI", 12, "bold")).pack(anchor="w")
-            ctk.CTkLabel(col, text=f"⬇ {short(h.get('downloads', 0))}", text_color=MUTED,
-                         font=("Segoe UI", 10)).pack(anchor="w")
-            btn = ctk.CTkButton(row, text="Install", width=64, height=28, fg_color=ACCENT_DK,
-                                hover_color=ACCENT, font=("Segoe UI", 11))
-            btn.configure(command=lambda b=btn, s=h["slug"]: self.install(s, ptype, b))
-            btn.pack(side="right", padx=4)
-        threading.Thread(target=self.load_icons, args=(icons,), daemon=True).start()
-
     # ---------- core mods page
     def build_mods(self):
         f = self.new_page()
-        self.heading(f, "Core Mods", "Installed automatically with every launch when switched on")
+        self.heading(f, "Core mods", "Installed automatically on every launch while switched on")
         sc = ctk.CTkScrollableFrame(f, fg_color=BG)
         sc.pack(fill="both", expand=True, padx=20, pady=(0, 16))
         saved = self.cfg.get("mods", {})
@@ -636,54 +1195,52 @@ class Slate(ctk.CTk):
         for slug, (name, desc, default, grp) in MODS.items():
             if grp != group:
                 group = grp
-                ctk.CTkLabel(sc, text=grp.upper(), font=("Segoe UI", 11, "bold"),
-                             text_color=ACCENT).pack(anchor="w", padx=14, pady=(12, 2))
+                ctk.CTkLabel(sc, text=grp.upper(), font=("Segoe UI Semibold", 11),
+                             text_color=MUTED).pack(anchor="w", padx=14, pady=(14, 2))
             row = self.box(sc)
             row.pack(fill="x", pady=3, padx=8)
+            add_hover(row)
             var = ctk.BooleanVar(value=saved.get(slug, default))
             self.mod_vars[slug] = var
             ctk.CTkSwitch(row, text="", variable=var, width=46, progress_color=ACCENT
                           ).pack(side="left", padx=16, pady=12)
             col = ctk.CTkFrame(row, fg_color="transparent")
             col.pack(side="left")
-            ctk.CTkLabel(col, text=name, text_color=TEXT,
-                         font=("Segoe UI", 14, "bold")).pack(anchor="w")
-            ctk.CTkLabel(col, text=desc, text_color=MUTED,
-                         font=("Segoe UI", 11)).pack(anchor="w")
+            ctk.CTkLabel(col, text=name, text_color=TEXT, font=(HFONT, 14)).pack(anchor="w")
+            ctk.CTkLabel(col, text=desc, text_color=MUTED, font=("Segoe UI", 11)).pack(anchor="w")
         return f
 
     # ---------- browse page
     def build_browse(self):
         f = self.new_page()
-        self.heading(f, "Browse", "All of Modrinth: mods, resource packs and shaders, one click to install")
+        self.heading(f, "Browse", "Everything on Modrinth: mods, resource packs and shaders")
         top = ctk.CTkFrame(f, fg_color="transparent")
         top.pack(fill="x", padx=28)
         self.kind = ctk.CTkSegmentedButton(
             top, values=["Mods", "Resource Packs", "Shaders", "Installed"], fg_color=PANEL,
-            selected_color=ACCENT_DK, selected_hover_color=ACCENT, unselected_color=PANEL,
-            unselected_hover_color=PANEL2, command=self.on_kind)
+            selected_color=LINE, selected_hover_color=LINE, unselected_color=PANEL,
+            unselected_hover_color=PANEL2, text_color=TEXT, command=self.on_kind)
         self.kind.set("Mods")
         self.kind.pack(side="left")
-        ctk.CTkButton(top, text="Search", width=90, height=30, fg_color=ACCENT_DK,
-                      hover_color=ACCENT, command=lambda: self.search(True)).pack(side="right")
+        FxButton(top, ACCENT_DK, ACCENT, text="Search", width=90, height=30, corner_radius=8,
+                 text_color=TEXT, command=lambda: self.search(True)).pack(side="right")
         self.q = ctk.CTkEntry(top, placeholder_text="Search...", width=250, height=30,
-                              fg_color=PANEL, border_color=PANEL2)
+                              corner_radius=8, fg_color=PANEL, border_color=LINE)
         self.q.pack(side="right", padx=10)
         self.q.bind("<Return>", lambda e: self.search(True))
 
         r2 = ctk.CTkFrame(f, fg_color="transparent")
         r2.pack(fill="x", padx=28, pady=(8, 0))
-        self.sort_menu = ctk.CTkOptionMenu(r2, values=list(SORTS), width=150, height=28,
-                                           fg_color=PANEL2, button_color=ACCENT_DK,
-                                           dropdown_fg_color=PANEL,
-                                           command=lambda _: self.search(True))
+        menu = dict(height=28, corner_radius=8, fg_color=PANEL2, button_color=LINE,
+                    button_hover_color=ACCENT_DK, dropdown_fg_color=PANEL,
+                    dropdown_hover_color=PANEL2, text_color=TEXT)
+        self.sort_menu = ctk.CTkOptionMenu(r2, values=list(SORTS), width=150,
+                                           command=lambda _: self.search(True), **menu)
         self.sort_menu.set("Most downloaded")
         self.sort_menu.pack(side="left")
         self.cat_map = {}
-        self.cat_menu = ctk.CTkOptionMenu(r2, values=["All categories"], width=170, height=28,
-                                          fg_color=PANEL2, button_color=ACCENT_DK,
-                                          dropdown_fg_color=PANEL,
-                                          command=lambda _: self.search(True))
+        self.cat_menu = ctk.CTkOptionMenu(r2, values=["All categories"], width=170,
+                                          command=lambda _: self.search(True), **menu)
         self.cat_menu.pack(side="left", padx=8)
         self.match_var = ctk.BooleanVar(value=True)
         ctk.CTkSwitch(r2, text="Match my game version", variable=self.match_var,
@@ -693,13 +1250,13 @@ class Slate(ctk.CTk):
         self.results.pack(fill="both", expand=True, padx=20, pady=8)
         pg = ctk.CTkFrame(f, fg_color="transparent")
         pg.pack(fill="x", padx=28, pady=(0, 12))
-        self.prev_btn = ctk.CTkButton(pg, text="◀", width=40, height=28, fg_color=PANEL2,
-                                      hover_color=ACCENT_DK, command=lambda: self.page_move(-1))
+        self.prev_btn = FxButton(pg, PANEL2, LINE, text="<", width=40, height=28, corner_radius=8,
+                                 text_color=TEXT, command=lambda: self.page_move(-1))
         self.prev_btn.pack(side="left")
         self.page_lbl = ctk.CTkLabel(pg, text="", text_color=MUTED, font=("Segoe UI", 11))
         self.page_lbl.pack(side="left", padx=12)
-        self.next_btn = ctk.CTkButton(pg, text="▶", width=40, height=28, fg_color=PANEL2,
-                                      hover_color=ACCENT_DK, command=lambda: self.page_move(1))
+        self.next_btn = FxButton(pg, PANEL2, LINE, text=">", width=40, height=28, corner_radius=8,
+                                 text_color=TEXT, command=lambda: self.page_move(1))
         self.next_btn.pack(side="left")
         self.on_kind("Mods", search=False)
         return f
@@ -744,17 +1301,16 @@ class Slate(ctk.CTk):
         if value == "Installed":
             self.after(0, self.render_installed)
             return
-        ptype = KINDS[value]
         try:
             hits, total = self.modrinth(
-                ptype, self.q.get(), SORTS[self.sort_menu.get()],
+                KINDS[value], self.q.get(), SORTS[self.sort_menu.get()],
                 self.cat_map.get(self.cat_menu.get()), self.page_no * 20, 20,
                 self.match_var.get())
         except Exception as e:
             self.after(0, lambda: self.show_msg(f"Search failed: {e}"))
             return
         self.total = total
-        self.after(0, lambda: self.render_hits(hits, ptype))
+        self.after(0, lambda: self.render_hits(hits, KINDS[value]))
 
     def show_msg(self, text):
         for w in self.results.winfo_children():
@@ -769,37 +1325,37 @@ class Slate(ctk.CTk):
         for w in self.results.winfo_children():
             w.destroy()
         pages = max(1, math.ceil(self.total / 20))
-        self.page_lbl.configure(text=f"Page {self.page_no + 1} of {pages}   •   {self.total:,} results")
+        self.page_lbl.configure(text=f"Page {self.page_no + 1} of {pages}   -   {self.total:,} results")
         self.prev_btn.configure(state="normal" if self.page_no > 0 else "disabled")
         self.next_btn.configure(state="normal" if self.page_no + 1 < pages else "disabled")
         if not hits:
             ctk.CTkLabel(self.results, text="No results. Try turning off \"Match my game version\" "
-                                            "or another category.", text_color=MUTED,
+                                            "or pick another category.", text_color=MUTED,
                          font=("Segoe UI", 13)).pack(pady=40)
             return
         if ptype == "shader":
-            ctk.CTkLabel(self.results, text="Shaders need the Iris mod. Slate turns it on for you "
-                                            "when you install one.", text_color=ACCENT,
+            ctk.CTkLabel(self.results, text="Shaders need the Iris mod. Slate switches it on for "
+                                            "you when you install one.", text_color=MUTED,
                          font=("Segoe UI", 11)).pack(anchor="w", padx=12, pady=(0, 4))
         icons = []
         for h in hits:
             row = self.box(self.results)
             row.pack(fill="x", pady=4, padx=8)
-            ic = ctk.CTkLabel(row, text="", width=52, height=52, fg_color=PANEL2, corner_radius=10)
+            add_hover(row)
+            ic = ctk.CTkLabel(row, text="", width=52, height=52, fg_color=PANEL2, corner_radius=8)
             ic.pack(side="left", padx=12, pady=12)
             icons.append((ic, h.get("icon_url"), 52))
             col = ctk.CTkFrame(row, fg_color="transparent")
             col.pack(side="left", fill="x", expand=True)
-            ctk.CTkLabel(col, text=h["title"], text_color=TEXT,
-                         font=("Segoe UI", 14, "bold")).pack(anchor="w")
+            ctk.CTkLabel(col, text=h["title"], text_color=TEXT, font=(HFONT, 14)).pack(anchor="w")
             cats = ", ".join(h.get("display_categories", [])[:2]).replace("-", " ")
-            ctk.CTkLabel(col, text=f"by {h.get('author', '?')}  •  ⬇ {short(h.get('downloads', 0))}"
-                                   + (f"  •  {cats}" if cats else ""),
+            ctk.CTkLabel(col, text=f"by {h.get('author', '?')}   {short(h.get('downloads', 0))} downloads"
+                                   + (f"   {cats}" if cats else ""),
                          text_color=ACCENT, font=("Segoe UI", 10)).pack(anchor="w")
             ctk.CTkLabel(col, text=h["description"][:90], text_color=MUTED,
                          font=("Segoe UI", 11)).pack(anchor="w")
-            btn = ctk.CTkButton(row, text="Install", width=96, height=34, fg_color=ACCENT_DK,
-                                hover_color=ACCENT)
+            btn = FxButton(row, ACCENT_DK, ACCENT, text="Install", width=96, height=34,
+                           corner_radius=8, text_color=TEXT)
             btn.configure(command=lambda b=btn, s=h["slug"]: self.install(s, ptype, b))
             btn.pack(side="right", padx=14)
         threading.Thread(target=self.load_icons, args=(icons,), daemon=True).start()
@@ -831,26 +1387,27 @@ class Slate(ctk.CTk):
             if not files:
                 continue
             found = True
-            ctk.CTkLabel(self.results, text=label, font=("Segoe UI", 11, "bold"),
-                         text_color=ACCENT).pack(anchor="w", padx=14, pady=(10, 2))
+            ctk.CTkLabel(self.results, text=label, font=("Segoe UI Semibold", 11),
+                         text_color=MUTED).pack(anchor="w", padx=14, pady=(10, 2))
             for p in files:
                 row = self.box(self.results)
                 row.pack(fill="x", pady=3, padx=8)
+                add_hover(row)
                 managed = p.name.startswith("slate-")
                 size = p.stat().st_size / 1e6 if p.is_file() else 0
                 name = p.name.split("--", 1)[-1] if managed else p.name
                 ctk.CTkLabel(row, text=name[:60], text_color=TEXT,
-                             font=("Segoe UI", 12, "bold")).pack(side="left", padx=14, pady=12)
+                             font=(HFONT, 12)).pack(side="left", padx=14, pady=12)
                 ctk.CTkLabel(row, text=f"{size:.1f} MB" if size else "", text_color=MUTED,
                              font=("Segoe UI", 10)).pack(side="left")
                 if managed:
-                    ctk.CTkLabel(row, text="core mod  •  manage in Core Mods", text_color=MUTED,
+                    ctk.CTkLabel(row, text="core mod, manage it in Core mods", text_color=MUTED,
                                  font=("Segoe UI", 10)).pack(side="right", padx=14)
                 else:
-                    ctk.CTkButton(row, text="Delete", width=70, height=28, fg_color=PANEL2,
-                                  hover_color=DANGER,
-                                  command=lambda p=p, r=row: self.delete_file(p, r)
-                                  ).pack(side="right", padx=14)
+                    FxButton(row, PANEL2, DANGER, text="Delete", width=70, height=28,
+                             corner_radius=8, text_color=TEXT,
+                             command=lambda p=p, r=row: self.delete_file(p, r)
+                             ).pack(side="right", padx=14)
         if not found:
             ctk.CTkLabel(self.results, text=f"Nothing installed yet for {mc}.", text_color=MUTED,
                          font=("Segoe UI", 13)).pack(pady=40)
@@ -876,7 +1433,7 @@ class Slate(ctk.CTk):
                 ok = False
             if ok and ptype == "shader":
                 self.after(0, self.need_iris)
-            self.after(0, lambda: safe(btn, text="Installed ✓" if ok else "Unavailable",
+            self.after(0, lambda: safe(btn, text="Installed" if ok else "Unavailable",
                                        state="disabled" if ok else "normal"))
         threading.Thread(target=work, daemon=True).start()
 
@@ -884,7 +1441,7 @@ class Slate(ctk.CTk):
         for slug in ("iris", "sodium"):
             if slug in self.mod_vars:
                 self.mod_vars[slug].set(True)
-        self.say("Shader installed. Iris is switched on in Core Mods.")
+        self.say("Shader installed. Iris is switched on in Core mods.")
 
     def fetch_file(self, project, mc, dest, loader=True, strict=True, seen=None):
         """Download the newest compatible file (+ required dependencies for mods)."""
@@ -924,12 +1481,11 @@ class Slate(ctk.CTk):
         c.pack(fill="x", padx=28, pady=6)
         top = ctk.CTkFrame(c, fg_color="transparent")
         top.pack(fill="x", padx=20, pady=(16, 4))
-        ctk.CTkLabel(top, text="Memory", text_color=TEXT, font=("Segoe UI", 14, "bold")
-                     ).pack(side="left")
+        ctk.CTkLabel(top, text="Memory", text_color=TEXT, font=(HFONT, 14)).pack(side="left")
         self.ram_lbl = ctk.CTkLabel(top, text="", text_color=ACCENT, font=("Segoe UI", 13))
         self.ram_lbl.pack(side="right")
         self.ram = ctk.CTkSlider(c, from_=2, to=16, number_of_steps=14, progress_color=ACCENT,
-                                 button_color=ACCENT, button_hover_color=TEXT,
+                                 button_color=ACCENT, button_hover_color=ACCENT_HI,
                                  command=self.on_ram)
         self.ram.set(self.cfg.get("ram", 4))
         self.on_ram(self.ram.get())
@@ -946,15 +1502,15 @@ class Slate(ctk.CTk):
         c2.pack(fill="x", padx=28, pady=6)
         for text, p in (("Open game folder", ROOT), ("Open game log", GAME_LOG),
                         ("Open launcher log", APP_LOG)):
-            ctk.CTkButton(c2, text=text, width=200, height=36, fg_color=PANEL2,
-                          hover_color=ACCENT_DK,
-                          command=lambda p=p: open_path(p) if Path(p).exists() or Path(p).suffix == "" else None
-                          ).pack(anchor="w", padx=20, pady=6)
+            FxButton(c2, PANEL2, LINE, text=text, width=200, height=34, corner_radius=8,
+                     text_color=TEXT,
+                     command=lambda p=p: open_path(p) if Path(p).exists() or Path(p).suffix == "" else None
+                     ).pack(anchor="w", padx=20, pady=6)
         ctk.CTkLabel(f, text=f"Files: {ROOT}", text_color=MUTED, font=("Segoe UI", 11)
                      ).pack(anchor="w", padx=30, pady=10)
         return f
 
-    # ---------- versions
+    # ---------- versions & config
     def load_versions(self):
         try:
             vs = mll.fabric.get_stable_minecraft_versions()
@@ -965,23 +1521,39 @@ class Slate(ctk.CTk):
         def apply():
             self.version.configure(values=vs)
             self.version.set(self.cfg.get("version", vs[0]) if vs else "")
-            self.load_popular()
         self.after(0, apply)
+
+    def sync_cfg(self):
+        self.cfg.update({"ram": int(self.ram.get()), "flags": self.opt_flags.get(),
+                         "anim": self.anim_var.get(), "skin": self.skin_sel,
+                         "custom_skins": self.custom_skins,
+                         "mods": {k: v.get() for k, v in self.mod_vars.items()}})
+        if self.version.get() != "loading...":
+            self.cfg["version"] = self.version.get()
+        self.save_cfg()
 
     # ---------- launch
     def set_busy(self, busy):
         self.busy = busy
+        self.launch_btn.fx_lock = busy
         self.launch_btn.configure(state="disabled" if busy else "normal",
-                                  text="WORKING..." if busy else "LAUNCH GAME")
+                                  text="WORKING..." if busy else "LAUNCH")
+        if busy:
+            self.pulse(0.0)
+        else:
+            safe(self.launch_btn, fg_color=ACCENT)
+
+    def pulse(self, t):
+        if not self.busy:
+            return
+        safe(self.launch_btn, fg_color=lerp_color(ACCENT_DK, ACCENT, (math.sin(t) + 1) / 2))
+        self.after(60, lambda: self.pulse(t + 0.3))
 
     def play(self):
         if self.busy or self.version.get() == "loading...":
             return
         self.set_busy(True)
-        self.cfg = {"ram": int(self.ram.get()), "version": self.version.get(),
-                    "flags": self.opt_flags.get(), "anim": self.anim_var.get(),
-                    "mods": {k: v.get() for k, v in self.mod_vars.items()}}
-        CFG.write_text(json.dumps(self.cfg))
+        self.sync_cfg()
         self.bar.set(0)
         threading.Thread(target=self.launch_flow, daemon=True).start()
 
@@ -1044,7 +1616,7 @@ class Slate(ctk.CTk):
         jvm = [f"-Xmx{self.cfg['ram']}G", "-Xms1G"] + (JVM_FLAGS if self.cfg["flags"] else [])
         opts = {"executablePath": java, "jvmArguments": jvm,
                 "gameDirectory": str(game_dir), "launcherName": APP_NAME,
-                "launcherVersion": "1.3", "username": s["name"], "uuid": s["id"],
+                "launcherVersion": "1.4", "username": s["name"], "uuid": s["id"],
                 "token": s["access_token"]}
         cmd = mll.command.get_minecraft_command(vid, str(ROOT), opts)
 
