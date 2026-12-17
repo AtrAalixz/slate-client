@@ -33,9 +33,11 @@ FABRIC_API_ID = "P7dR8mSH"
 
 BG, SIDE = "#0B0E13", "#080A0E"
 PANEL, PANEL2, LINE = "#11151C", "#1A212B", "#252E3B"
-THEMES = {"Slate blue": ("#2BA6F5", "#5EBBF8", "#1B5C8A"), "Violet": ("#8B7BFF", "#A99CFF", "#4B3FA8"),
-          "Emerald": ("#2FCB86", "#62DDA6", "#1B7F55"), "Amber": ("#F5A524", "#F8BD5A", "#935F0F"),
-          "Rose": ("#F2557A", "#F77F9C", "#8E2C45")}
+THEMES = {"Slate blue": ("#2BA6F5", "#5EBBF8", "#1B5C8A", "#6C63FF"),
+          "Violet": ("#8B7BFF", "#A99CFF", "#4B3FA8", "#E05CFF"),
+          "Emerald": ("#2FCB86", "#62DDA6", "#1B7F55", "#2BA6F5"),
+          "Amber": ("#F5A524", "#F8BD5A", "#935F0F", "#F2557A"),
+          "Rose": ("#F2557A", "#F77F9C", "#8E2C45", "#8B7BFF")}
 
 
 def _theme_name():
@@ -47,7 +49,7 @@ def _theme_name():
 
 
 THEME = _theme_name()
-ACCENT, ACCENT_HI, ACCENT_DK = THEMES.get(THEME, THEMES["Slate blue"])
+ACCENT, ACCENT_HI, ACCENT_DK, ACCENT2 = THEMES.get(THEME, THEMES["Slate blue"])
 TEXT, MUTED, DANGER = "#E8EDF3", "#7D8998", "#7A2430"
 TOP_BG, BOT_BG = "#0E131B", "#0A0E15"       # hero colours behind floating widgets
 HFONT = "Segoe UI Semibold"
@@ -530,93 +532,60 @@ def cached_image(url, size):
 # ------------------------------------------------------------------ hero background
 def scene_layout(w, h):
     """Pixels-per-unit for the character and the y of the platform."""
-    S = max(4.0, min((h - 260) / 32.0, 15.0))
-    feet = int(min(h - 150, h * 0.44 + 16 * S))
+    S = max(4.0, min((h - 300) / 32.0, 15.0))
+    feet = int(min(h - 185, h * 0.44 + 16 * S))
     return S, feet
 
 
 def make_scene(w, h):
-    """Quiet slate-coloured stage: faint slabs, soft spotlight, grain, platform, dust."""
+    """Dark stage with soft colour glows (aurora), faint slate slabs, grain and a glowing platform."""
     S, feet = scene_layout(w, h)
     cx = w / 2
     g = Image.linear_gradient("L").resize((w, h))
-    base = ImageOps.colorize(g, black=(15, 20, 28), white=(10, 13, 19)).convert("RGBA")
+    base = ImageOps.colorize(g, black=(11, 15, 23), white=(8, 10, 16)).convert("RGBA")
+    sw, sh = max(1, w // 4), max(1, h // 4)
 
-    sw, sh = max(1, w // 4), max(1, h // 4)                      # spotlight (cheap blur)
-    spot = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-    ImageDraw.Draw(spot).ellipse((sw * 0.5 - sw * 0.30, sh * 0.30 - sh * 0.30,
-                                  sw * 0.5 + sw * 0.30, feet / 4 + sh * 0.05),
-                                 fill=(70, 96, 128, 120))
-    base.alpha_composite(spot.filter(ImageFilter.GaussianBlur(22)).resize((w, h), Image.BILINEAR))
+    def blob(x, y, rx, ry, color, alpha, blur):
+        lay = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        ImageDraw.Draw(lay).ellipse(((x - rx) / 4, (y - ry) / 4, (x + rx) / 4, (y + ry) / 4),
+                                    fill=hex2rgb(color) + (alpha,))
+        base.alpha_composite(lay.filter(ImageFilter.GaussianBlur(blur)).resize((w, h), Image.BILINEAR))
+    blob(w * 0.14, h * 0.60, w * 0.30, h * 0.28, ACCENT, 74, 26)       # aurora glows
+    blob(w * 0.88, h * 0.16, w * 0.30, h * 0.26, ACCENT2, 84, 26)
+    blob(cx, h * 0.40, w * 0.20, h * 0.30, "#8FB4FF", 30, 24)         # spotlight
+    blob(cx, feet + 1.0 * S, 15 * S, 3.2 * S, ACCENT, 150, 6)         # platform glow
 
-    ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))                  # two very faint slate slabs
+    ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
     sl = int(w * 0.30)
-    d.polygon([(-20, h * 0.62), (sl, h * 0.40), (sl + w * 0.12, h * 0.40), (w * 0.12, h * 0.62)],
-              fill=(255, 255, 255, 5), outline=(255, 255, 255, 14))
-    d.polygon([(w + 20, h * 0.30), (w - sl, h * 0.52), (w - sl - w * 0.12, h * 0.52),
-               (w - w * 0.12 + 20, h * 0.30)], fill=(255, 255, 255, 5), outline=(255, 255, 255, 14))
+    d.polygon([(-20, h * 0.66), (sl, h * 0.42), (sl + w * 0.12, h * 0.42), (w * 0.12, h * 0.66)],
+              fill=(255, 255, 255, 6), outline=(255, 255, 255, 16))
+    d.polygon([(w + 20, h * 0.30), (w - sl, h * 0.54), (w - sl - w * 0.12, h * 0.54),
+               (w - w * 0.12 + 20, h * 0.30)], fill=(255, 255, 255, 6), outline=(255, 255, 255, 16))
+    d.ellipse((cx - 13 * S, feet - 1.6 * S, cx + 13 * S, feet + 2.2 * S),
+              outline=hex2rgb(ACCENT) + (150,), width=2)
+    d.ellipse((cx - 9 * S, feet - 1.0 * S, cx + 9 * S, feet + 1.5 * S),
+              outline=(255, 255, 255, 54), width=1)
     base.alpha_composite(ov)
 
-    shadow = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))            # platform
-    ImageDraw.Draw(shadow).ellipse(((cx - 15 * S) / 4, (feet - 2 * S) / 4,
-                                    (cx + 15 * S) / 4, (feet + 2.6 * S) / 4), fill=(0, 0, 0, 190))
-    base.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(5)).resize((w, h), Image.BILINEAR))
-    rd = ImageDraw.Draw(base)                                    # opaque, pre-blended colours
-    rd.ellipse((cx - 13 * S, feet - 1.6 * S, cx + 13 * S, feet + 2.2 * S),
-               outline=(40, 47, 58, 255), width=1)
-    rd.ellipse((cx - 9 * S, feet - 1.0 * S, cx + 9 * S, feet + 1.5 * S),
-               outline=(30, 70, 102, 255), width=1)
-
-    noise = Image.effect_noise((w, h), 26)                         # film grain
+    noise = Image.effect_noise((w, h), 26)                             # film grain
     base.alpha_composite(Image.merge("RGBA", (noise, noise, noise, Image.new("L", (w, h), 9))))
-
-    mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=12, fill=255)
-    base.putalpha(mask)
-    ImageDraw.Draw(base).rounded_rectangle((0, 0, w - 1, h - 1), radius=12,
-                                           outline=hex2rgb(LINE) + (255,), width=1)
-
     rnd = random.Random(7)
     layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     dr = ImageDraw.Draw(layer)
-    for _ in range(18):
+    for _ in range(22):
         x, y, r = rnd.randint(24, w - 24), rnd.randint(24, h - 24), rnd.choice((1, 1, 2))
-        dr.ellipse((x - r, y - r, x + r, y + r), fill=(200, 220, 240, rnd.randint(18, 60)))
+        dr.ellipse((x - r, y - r, x + r, y + r), fill=(210, 225, 245, rnd.randint(18, 70)))
     base.alpha_composite(layer)
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=22, fill=255)
+    base.putalpha(mask)
+    ImageDraw.Draw(base).rounded_rectangle((0, 0, w - 1, h - 1), radius=22,
+                                           outline=hex2rgb(LINE) + (255,), width=1)
     return base
 
 
 # ------------------------------------------------------------------ animated widgets
-class FxButton(ctk.CTkButton):
-    """Button whose colour glides between normal and hover instead of snapping."""
-
-    def __init__(self, master, base, hover, **kw):
-        kw.pop("hover", None)
-        super().__init__(master, fg_color=base, hover=False, **kw)
-        self._fx_base, self._fx_hover = base, hover
-        self._fx_t, self._fx_dir, self._fx_job = 0.0, 0, None
-        self.bind("<Enter>", lambda e: self._fx_go(1), add="+")
-        self.bind("<Leave>", lambda e: self._fx_go(0), add="+")
-
-    def _fx_go(self, d):
-        if getattr(self, "fx_lock", False):
-            return
-        self._fx_dir = d
-        if self._fx_job is None:
-            self._fx_step()
-
-    def _fx_step(self):
-        self._fx_job = None
-        try:
-            self._fx_t = min(1.0, self._fx_t + 0.3) if self._fx_dir else max(0.0, self._fx_t - 0.22)
-            self.configure(fg_color=lerp_color(self._fx_base, self._fx_hover, self._fx_t))
-        except Exception:
-            return
-        if (self._fx_dir and self._fx_t < 1) or (not self._fx_dir and self._fx_t > 0):
-            self._fx_job = self.after(16, self._fx_step)
-
-
 def add_hover(frame, base=LINE, hi=ACCENT_DK):
     """Card border lights up while the pointer is over it."""
     def enter(e):
@@ -637,14 +606,859 @@ def add_hover(frame, base=LINE, hi=ACCENT_DK):
     frame.bind("<Leave>", leave, add="+")
 
 
+
+# ------------------------------------------------------------------ UI kit: drawing (PIL, anti-aliased)
+_FONTS = {}
+_FONT_FILES = {
+    "regular": ("segoeui.ttf", "arial.ttf", "DejaVuSans.ttf"),
+    "semibold": ("seguisb.ttf", "segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"),
+    "bold": ("segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"),
+}
+
+
+def ui_font(size, weight="regular"):
+    key = (int(size), weight)
+    if key not in _FONTS:
+        f = None
+        for n in _FONT_FILES[weight]:
+            try:
+                f = ImageFont.truetype(n, int(size))
+                break
+            except Exception:
+                pass
+        _FONTS[key] = f or ImageFont.load_default()
+    return _FONTS[key]
+
+
+def text_w(text, size, weight="semibold"):
+    try:
+        return ui_font(size * 1.3, weight).getlength(text) / 1.0
+    except Exception:
+        return len(text) * size * 0.62
+
+
+def hgrad(w, h, c1, c2):
+    """Left-to-right gradient between two hex colours."""
+    g = Image.linear_gradient("L").rotate(90).resize((max(1, w), max(1, h)))
+    a = Image.new("RGBA", g.size, hex2rgb(c1) + (255,))
+    b = Image.new("RGBA", g.size, hex2rgb(c2) + (255,))
+    return Image.composite(b, a, g)
+
+
+def valpha(w, h, a0, a1):
+    """Vertical alpha ramp (L image) from a0 at the top to a1 at the bottom."""
+    return Image.linear_gradient("L").resize((max(1, w), max(1, h))).point(
+        lambda p: int(a0 + (a1 - a0) * p / 255))
+
+
+def rr(w, h, r, box=None, fill=255):
+    m = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(m).rounded_rectangle(box or (0, 0, w - 1, h - 1), radius=r, fill=fill)
+    return m
+
+
+def luminance(c):
+    r, g, b = hex2rgb(c)
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+
+
+def cover(img, w, h, vbias=0.3):
+    iw, ih = img.size
+    s = max(w / iw, h / ih)
+    nw, nh = int(iw * s) + 1, int(ih * s) + 1
+    im = img.resize((nw, nh), Image.LANCZOS)
+    x, y = (nw - w) // 2, int((nh - h) * vbias)
+    return im.crop((x, y, x + w, y + h))
+
+
+def wrap_text(text, font, maxw, lines=2):
+    words, out, cur = text.split(), [], ""
+    for wd in words:
+        t = (cur + " " + wd).strip()
+        if font.getlength(t) <= maxw or not cur:
+            cur = t
+        else:
+            out.append(cur)
+            cur = wd
+    if cur:
+        out.append(cur)
+    if len(out) > lines:
+        out = out[:lines]
+        out[-1] = out[-1][:max(1, len(out[-1]) - 2)] + "..."
+    return out
+
+
+def draw_button(text, w, h, style="primary", hover=0.0, pressed=False, disabled=False, pad=0,
+                progress=None, shine=None, radius=None, fs=14, align="center", chevron=False,
+                icon=None, tint=None, selected=False, custom=None):
+    """Return an RGBA picture of a button. style: primary | custom | danger | accent | glass |
+    select | ghost | chip | nav."""
+    S = 3
+    W, H = (w + 2 * pad) * S, (h + 2 * pad) * S
+    bw, bh, ox, oy = w * S, h * S, pad * S, pad * S
+    pill = style in ("primary", "custom", "danger")
+    r = int((radius if radius is not None else (h / 2 if pill else (14 if style == "nav" else 12))) * S)
+    r = max(2, min(r, bh // 2))
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((ox, oy, ox + bw - 1, oy + bh - 1), radius=r, fill=255)
+    grad_style = pill or (style == "nav" and selected)
+    if style == "danger":
+        c1, c2 = "#E5484D", "#A82B3C"
+    elif style == "custom":
+        c1, c2 = custom
+    else:
+        c1, c2 = ACCENT, ACCENT2
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if grad_style and pad > 0 and not disabled:                       # soft coloured glow
+        g = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(g).rounded_rectangle((ox, oy + 2 * S, ox + bw - 1, oy + bh - 1 + 2 * S),
+                                            radius=r, fill=hex2rgb(c1) + (int(70 + 90 * hover),))
+        out.alpha_composite(g.filter(ImageFilter.GaussianBlur(max(2, pad * S * 0.5))))
+
+    body = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    border = None
+    if grad_style:
+        grad = hgrad(bw, bh, c1, c2)
+        k = 0.12 * hover - (0.14 if pressed else 0.0)
+        if k:
+            grad = Image.blend(grad, Image.new("RGBA", grad.size, (255, 255, 255, 255) if k > 0
+                                               else (0, 0, 0, 255)), abs(k))
+        if progress is not None:
+            dim = Image.blend(grad, Image.new("RGBA", grad.size, (8, 10, 16, 255)), 0.58)
+            px = int(bw * max(0.0, min(1.0, progress)))
+            if px > 0:
+                dim.paste(grad.crop((0, 0, px, bh)), (0, 0))
+            grad = dim
+        body.paste(grad, (ox, oy))
+        hl_h = int(bh * 0.55)
+        hl = Image.new("RGBA", (bw, bh), (255, 255, 255, 0))
+        hl.paste(Image.new("RGBA", (bw, hl_h), (255, 255, 255, 255)), (0, 0), valpha(bw, hl_h, 62, 0))
+        body.alpha_composite(hl, (ox, oy))
+        border = (255, 255, 255, 46)
+    elif style == "accent":
+        a = hex2rgb(ACCENT)
+        body.paste(Image.new("RGBA", (bw, bh), a + (int(40 + 40 * hover),)), (ox, oy))
+        border = a + (int(110 + 80 * hover),)
+    elif style in ("glass", "select", "chip", "nav", "ghost"):
+        base_a = {"glass": 12, "select": 16, "chip": 14, "nav": 0, "ghost": 0}[style]
+        fill_a = int(base_a + (16 if style != "chip" else 0) * hover + (8 if pressed else 0))
+        if fill_a:
+            body.paste(Image.new("RGBA", (bw, bh), (255, 255, 255, fill_a)), (ox, oy))
+        if style != "ghost" and style != "nav":
+            t = hex2rgb(tint or ACCENT)
+            wb = (255, 255, 255, 34)
+            border = tuple(int(wb[i] + ((t + (170,))[i] - wb[i]) * hover) for i in range(4))
+        if selected and style != "nav":
+            border = hex2rgb(ACCENT) + (230,)
+            body.paste(Image.new("RGBA", (bw, bh), hex2rgb(ACCENT) + (30,)), (ox, oy))
+    body.putalpha(ImageChops.multiply(body.getchannel("A"), mask))
+    out.alpha_composite(body)
+    if border:
+        bd = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(bd).rounded_rectangle((ox, oy, ox + bw - 1, oy + bh - 1), radius=r,
+                                             outline=border, width=S if not selected else 2 * S)
+        out.alpha_composite(bd)
+    if shine is not None and grad_style:                                # busy shimmer
+        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        x0 = ox + int((shine * 1.5 - 0.25) * bw)
+        ImageDraw.Draw(sh).polygon([(x0, oy), (x0 + int(bw * .2), oy), (x0 + int(bw * .2) - bh // 2, oy + bh),
+                                    (x0 - bh // 2, oy + bh)], fill=(255, 255, 255, 56))
+        sh.putalpha(ImageChops.multiply(sh.getchannel("A"), mask))
+        out.alpha_composite(sh)
+
+    tl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tl)
+    col = hex2rgb(TEXT) if not grad_style else (255, 255, 255)
+    alpha = 110 if disabled else 255
+    if icon is not None:
+        ic = icon[1] if (selected and isinstance(icon, tuple)) else (icon[0] if isinstance(icon, tuple) else icon)
+        ic = ic.resize((ic.width, ic.height), Image.LANCZOS)
+        tl.alpha_composite(ic, (ox + (bw - ic.width) // 2, oy + (bh - ic.height) // 2))
+    if text:
+        f = ui_font(int(fs * S), "semibold")
+        maxw = bw - (62 * S if chevron else 28 * S)
+        t = text
+        while f.getlength(t) > maxw and len(t) > 3:
+            t = t[:-2].rstrip() + "…"
+        tb = td.textbbox((0, 0), t, font=f)
+        tw, th = tb[2] - tb[0], tb[3] - tb[1]
+        tx = ox + (bw - tw) // 2 - tb[0] if align == "center" else ox + 16 * S - tb[0]
+        ty = oy + (bh - th) // 2 - tb[1] - S // 2
+        if grad_style:
+            td.text((tx, ty + S), t, font=f, fill=(0, 0, 0, 60))
+        td.text((tx, ty), t, font=f, fill=col + (alpha,))
+    if chevron:
+        cx, cy = ox + bw - 22 * S, oy + bh // 2
+        td.line([(cx - 5 * S, cy - 2 * S), (cx, cy + 3 * S), (cx + 5 * S, cy - 2 * S)],
+                fill=hex2rgb(MUTED if not hover else TEXT) + (alpha,), width=2 * S, joint="curve")
+    out.alpha_composite(tl)
+    return out.resize((w + 2 * pad, h + 2 * pad), Image.LANCZOS)
+
+
+def draw_toggle(t, w=46, h=26):
+    """Pill switch, t = 0 (off) .. 1 (on)."""
+    S = 4
+    W, H = w * S, h * S
+    track = Image.new("RGBA", (W, H), (255, 255, 255, 30))
+    on = hgrad(W, H, ACCENT, ACCENT2)
+    track = Image.blend(track, on, t) if t > 0 else track
+    track.putalpha(ImageChops.multiply(Image.blend(Image.new("L", (W, H), 34), Image.new("L", (W, H), 255), t),
+                                       rr(W, H, H // 2)))
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    out.alpha_composite(track)
+    d = ImageDraw.Draw(out)
+    d.rounded_rectangle((0, 0, W - 1, H - 1), radius=H // 2, outline=(255, 255, 255, 54), width=S)
+    r = H // 2 - 4 * S
+    kx = int(4 * S + r + t * (W - 2 * r - 8 * S))
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).ellipse((kx - r, H // 2 - r + S, kx + r, H // 2 + r + S), fill=(0, 0, 0, 110))
+    out.alpha_composite(sh.filter(ImageFilter.GaussianBlur(S)))
+    ImageDraw.Draw(out).ellipse((kx - r, H // 2 - r, kx + r, H // 2 + r), fill=(255, 255, 255, 255))
+    return out.resize((w, h), Image.LANCZOS)
+
+
+def draw_segment(values, widths, pos, h=36):
+    """Tab strip with a highlight pill at fractional index `pos`."""
+    S = 3
+    total = sum(widths)
+    W, H = total * S, h * S
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    out.paste(Image.new("RGBA", (W, H), (255, 255, 255, 14)), (0, 0), rr(W, H, 14 * S))
+    d = ImageDraw.Draw(out)
+    d.rounded_rectangle((0, 0, W - 1, H - 1), radius=14 * S, outline=(255, 255, 255, 30), width=S)
+    i0 = int(pos)
+    frac = pos - i0
+    xs = [0]
+    for wd in widths:
+        xs.append(xs[-1] + wd)
+    x_a = xs[i0] + (xs[min(i0 + 1, len(widths))] - xs[i0]) * frac
+    w_a = widths[i0] + ((widths[min(i0 + 1, len(widths) - 1)] - widths[i0]) * frac)
+    hx0, hx1 = int(x_a * S) + 4 * S, int((x_a + w_a) * S) - 4 * S
+    hi = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(hi).rounded_rectangle((hx0, 4 * S, hx1, H - 4 * S), radius=11 * S,
+                                         fill=hex2rgb(ACCENT) + (46,), outline=hex2rgb(ACCENT) + (190,), width=S)
+    out.alpha_composite(hi)
+    f = ui_font(int(13 * 1.3 * S), "semibold")
+    for i, (v, wd) in enumerate(zip(values, widths)):
+        near = max(0.0, 1 - abs(pos - i))
+        col = tuple(int(a + (b - a) * near) for a, b in zip(hex2rgb(MUTED), (255, 255, 255)))
+        tb = d.textbbox((0, 0), v, font=f)
+        d.text(((xs[i] + wd / 2) * S - (tb[2] - tb[0]) / 2 - tb[0], H / 2 - (tb[3] - tb[1]) / 2 - tb[1] - S // 2),
+               v, font=f, fill=col + (255,))
+    return out.resize((total, h), Image.LANCZOS)
+
+
+def card_image(w, h, r=18, m=24, fill=(16, 21, 29, 255), border=(255, 255, 255, 34)):
+    """Floating card with soft shadow (used by popups, dialogs and toasts)."""
+    S = 2
+    W, H = (w + 2 * m) * S, (h + 2 * m) * S
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle((m * S, (m + 8) * S, (m + w) * S, (m + h + 8) * S),
+                                         radius=r * S, fill=(0, 0, 0, 170))
+    out.alpha_composite(sh.filter(ImageFilter.GaussianBlur(m * S * 0.45)))
+    card = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(card).rounded_rectangle((m * S, m * S, (m + w) * S - 1, (m + h) * S - 1),
+                                           radius=r * S, fill=fill, outline=border, width=S)
+    out.alpha_composite(card)
+    return out.resize((w + 2 * m, h + 2 * m), Image.LANCZOS)
+
+
+def draw_news_card(w, h, img, title, tag, hover=False):
+    """Wide artwork card with the title over a dark fade, like the other clients."""
+    S = 2
+    W, H = w * S, h * S
+    if img is not None:
+        card = cover(img.convert("RGBA"), W, H, 0.25)
+    else:
+        card = hgrad(W, H, "#141B26", "#0E131B")
+        blob = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(blob).ellipse((W * .55, -H * .4, W * 1.2, H * .9), fill=hex2rgb(ACCENT2) + (90,))
+        card.alpha_composite(blob.filter(ImageFilter.GaussianBlur(40)))
+    if hover:
+        card = Image.blend(card, Image.new("RGBA", card.size, (255, 255, 255, 255)), 0.07)
+    fade = Image.new("RGBA", (W, H), (6, 8, 12, 255))
+    fade.putalpha(Image.linear_gradient("L").resize((W, H)).point(lambda p: int(max(0, p - 70) / 185 * 232)))
+    card.alpha_composite(fade)
+    d = ImageDraw.Draw(card)
+    f = ui_font(int(15 * S * 1.2), "semibold")
+    lines = wrap_text(title, f, W - 32 * S, 2)
+    y = H - 16 * S - len(lines) * int(21 * S)
+    for ln in lines:
+        d.text((16 * S, y + S), ln, font=f, fill=(0, 0, 0, 140))
+        d.text((16 * S, y), ln, font=f, fill=(255, 255, 255, 255))
+        y += int(21 * S)
+    tf = ui_font(int(9.5 * S * 1.3), "bold")
+    tw = d.textlength(tag, font=tf)
+    px0, py0, px1, py1 = 14 * S, 14 * S, 14 * S + int(tw) + 20 * S, 14 * S + 22 * S
+    if tag == "RELEASE":
+        card.paste(hgrad(px1 - px0, py1 - py0, ACCENT, ACCENT2), (px0, py0), rr(px1 - px0, py1 - py0, 11 * S))
+    else:
+        card.paste(Image.new("RGBA", (px1 - px0, py1 - py0), (12, 16, 22, 210)), (px0, py0),
+                   rr(px1 - px0, py1 - py0, 11 * S))
+    d.text((px0 + 10 * S, py0 + 11 * S), tag, font=tf, fill=(255, 255, 255, 255), anchor="lm")
+    mask = rr(W, H, 16 * S)
+    card.putalpha(ImageChops.multiply(card.getchannel("A"), mask))
+    bd = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(bd).rounded_rectangle((0, 0, W - 1, H - 1), radius=16 * S,
+                                         outline=hex2rgb(ACCENT) + (230,) if hover else (255, 255, 255, 30),
+                                         width=2 * S if hover else S)
+    card.alpha_composite(bd)
+    return card.resize((w, h), Image.LANCZOS)
+
+
+def draw_version_tile(w, h, img, title, state, hover=False):
+    """state: normal | selected | locked."""
+    S = 2
+    W, H = w * S, h * S
+    card = Image.new("RGBA", (W, H), (15, 20, 28, 255))
+    ih = int(W * 0.92)
+    art = cover(img.convert("RGBA"), W, ih, 0.2) if img is not None else hgrad(W, ih, "#18202C", "#10151D")
+    if img is None:
+        blob = Image.new("RGBA", (W, ih), (0, 0, 0, 0))
+        ImageDraw.Draw(blob).ellipse((W * .2, ih * .1, W * .9, ih * 1.0), fill=hex2rgb(ACCENT) + (70,))
+        art.alpha_composite(blob.filter(ImageFilter.GaussianBlur(36)))
+    if state == "locked":
+        art = Image.blend(art, Image.new("RGBA", art.size, (8, 10, 14, 255)), 0.6)
+    elif hover:
+        art = Image.blend(art, Image.new("RGBA", art.size, (255, 255, 255, 255)), 0.06)
+    card.paste(art, (0, 0))
+    fade = Image.new("RGBA", (W, 70 * S), (15, 20, 28, 255))
+    fade.putalpha(valpha(W, 70 * S, 0, 255))
+    card.alpha_composite(fade, (0, ih - 70 * S))
+    d = ImageDraw.Draw(card)
+    f = ui_font(int(14.5 * S * 1.2), "semibold")
+    lines = wrap_text(title, f, W - 28 * S, 2)
+    y = ih + 6 * S
+    for ln in lines:
+        d.text((14 * S, y), ln, font=f, fill=(232, 237, 243, 255))
+        y += int(20 * S)
+    label = {"selected": "SELECTED", "locked": "NO FABRIC YET", "normal": "SELECT"}[state]
+    pf = ui_font(int(10 * S * 1.3), "bold")
+    pw = int(d.textlength(label, font=pf)) + 24 * S
+    px0, py0 = 14 * S, H - 16 * S - 24 * S
+    if state == "selected":
+        card.paste(hgrad(pw, 24 * S, ACCENT, ACCENT2), (px0, py0), rr(pw, 24 * S, 12 * S))
+        tc = (255, 255, 255, 255)
+    else:
+        card.paste(Image.new("RGBA", (pw, 24 * S), (255, 255, 255, 26 if hover else 14)), (px0, py0),
+                   rr(pw, 24 * S, 12 * S))
+        tc = (150, 162, 176, 255) if state == "locked" else (232, 237, 243, 255)
+    d.text((px0 + pw // 2, py0 + 12 * S), label, font=pf, fill=tc, anchor="mm")
+    card.putalpha(ImageChops.multiply(card.getchannel("A"), rr(W, H, 16 * S)))
+    bd = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ring = hex2rgb(ACCENT) + (255,) if state == "selected" else (hex2rgb(ACCENT) + (160,) if hover else (255, 255, 255, 30))
+    ImageDraw.Draw(bd).rounded_rectangle((0, 0, W - 1, H - 1), radius=16 * S, outline=ring,
+                                         width=2 * S if state == "selected" or hover else S)
+    card.alpha_composite(bd)
+    return card.resize((w, h), Image.LANCZOS)
+
+
+def draw_skin_tile(w, h, body, label, selected, hover=False):
+    S = 2
+    W, H = w * S, h * S
+    card = hgrad(W, H, "#121823", "#0D1219")
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse((W * .1, H * .12, W * .9, H * .75), fill=hex2rgb(ACCENT) + (80 if selected or hover else 44,))
+    card.alpha_composite(glow.filter(ImageFilter.GaussianBlur(34)))
+    if body is not None:
+        fh = int(H * 0.62)
+        fw = fh // 2
+        fig = body.resize((fw, fh), Image.NEAREST)
+        shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(shadow).ellipse((W / 2 - fw * .6, H * .13 + fh - 8 * S, W / 2 + fw * .6, H * .13 + fh + 10 * S),
+                                       fill=(0, 0, 0, 150))
+        card.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(6 * S)))
+        card.alpha_composite(fig, (W // 2 - fw // 2, int(H * .13)))
+    d = ImageDraw.Draw(card)
+    f = ui_font(int(13.5 * S * 1.2), "semibold")
+    d.text((W / 2, H - 20 * S), label, font=f, fill=(255, 255, 255, 255) if selected else (190, 200, 212, 255), anchor="mm")
+    card.putalpha(ImageChops.multiply(card.getchannel("A"), rr(W, H, 16 * S)))
+    bd = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ring = hex2rgb(ACCENT) + (255,) if selected else (hex2rgb(ACCENT) + (150,) if hover else (255, 255, 255, 30))
+    ImageDraw.Draw(bd).rounded_rectangle((0, 0, W - 1, H - 1), radius=16 * S, outline=ring,
+                                         width=2 * S if selected or hover else S)
+    card.alpha_composite(bd)
+    return card.resize((w, h), Image.LANCZOS)
+
+
+
+def draw_import_tile(w, h, hover=False):
+    S = 2
+    W, H = w * S, h * S
+    card = hgrad(W, H, "#10151D", "#0D1219")
+    d = ImageDraw.Draw(card)
+    c = (hex2rgb(ACCENT) if hover else (120, 134, 150)) + (255,)
+    cx, cy = W // 2, H // 2 - 14 * S
+    d.line([(cx - 14 * S, cy), (cx + 14 * S, cy)], fill=c, width=3 * S)
+    d.line([(cx, cy - 14 * S), (cx, cy + 14 * S)], fill=c, width=3 * S)
+    d.text((W / 2, cy + 40 * S), "Import .png", font=ui_font(int(13 * S * 1.2), "semibold"),
+           fill=(190, 200, 212, 255), anchor="mm")
+    card.putalpha(ImageChops.multiply(card.getchannel("A"), rr(W, H, 16 * S)))
+    bd = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(bd).rounded_rectangle((0, 0, W - 1, H - 1), radius=16 * S,
+                                         outline=hex2rgb(ACCENT) + (200,) if hover else (255, 255, 255, 30), width=S)
+    card.alpha_composite(bd)
+    return card.resize((w, h), Image.LANCZOS)
+
+
+# ------------------------------------------------------------------ UI kit: widgets
+_NEUTRAL = {"#11151C", "#1A212B", "#252E3B", "#0B0E13", "#080A0E"}
+
+
+def detect_bg(w):
+    """Best-effort colour of whatever is behind a widget (so drawn corners blend in)."""
+    while w is not None:
+        for key in ("fg_color", "bg"):
+            try:
+                v = w.cget(key)
+            except Exception:
+                continue
+            if isinstance(v, (tuple, list)):
+                v = v[-1] if len(v) > 1 else v[0]
+            if isinstance(v, str) and v.startswith("#") and len(v) == 7:
+                return v
+        w = getattr(w, "master", None)
+    return BG
+
+
+def SFrame(master, **kw):
+    """Scrollable frame with slim, themed scrollbars."""
+    styled = dict(kw)
+    styled.setdefault("scrollbar_button_color", LINE)
+    styled.setdefault("scrollbar_button_hover_color", ACCENT_DK)
+    try:
+        return ctk.CTkScrollableFrame(master, **styled)
+    except TypeError:
+        return ctk.CTkScrollableFrame(master, **kw)
+
+
+class FxButton(tk.Canvas):
+    """Custom-drawn button: gradient + glow, glass, accent, chip or nav. The colour arguments
+    are only used to pick a style, so existing call sites keep working."""
+    _cache = {}
+
+    def __init__(self, master, base=None, hover=None, text="", width=120, height=36,
+                 corner_radius=None, command=None, state="normal", font=None, style=None,
+                 bg=None, bg_color=None, anchor="center", border_color=None, icon=None,
+                 chevron=False, **kw):
+        self.style = style or ("primary" if base == ACCENT else "accent" if base == ACCENT_DK
+                               else "custom" if base == "#4752C4" else "glass")
+        self.custom = (base, hover) if self.style == "custom" else None
+        self.tint = hover if (hover and hover not in _NEUTRAL and hover != ACCENT) else None
+        self.pad = 12 if self.style in ("primary", "custom", "danger") else (8 if self.style == "nav" else 0)
+        self.w, self.h = int(width), int(height)
+        self.text, self.state, self.command = text, state, command
+        size = font[1] if isinstance(font, (tuple, list)) and len(font) > 1 else 13
+        self.fs = max(10, int(size * 1.08))
+        self.radius, self.chevron, self.icon = corner_radius, chevron, icon
+        self.align = "left" if anchor == "w" else "center"
+        self._selected = border_color == ACCENT
+        self._t, self._dir, self._job = 0.0, 0, None
+        self._pressed, self._progress, self._shine, self.busy = False, None, None, False
+        super().__init__(master, width=self.w + 2 * self.pad, height=self.h + 2 * self.pad,
+                         bg=bg or bg_color or detect_bg(master), highlightthickness=0, bd=0,
+                         cursor="hand2")
+        self._item = self.create_image(0, 0, anchor="nw")
+        self.bind("<Enter>", self._enter)
+        self.bind("<Leave>", self._leave)
+        self.bind("<ButtonPress-1>", self._press)
+        self.bind("<ButtonRelease-1>", self._release)
+        self._render()
+
+    # --- drawing
+    def _render(self):
+        disabled = self.state == "disabled"
+        prog = None if self._progress is None else int(self._progress * 50) / 50
+        shine = None if self._shine is None else int(self._shine * 12) / 12
+        t = round(self._t * 4) / 4
+        key = (self.text, self.style, self.w, self.h, t, self._pressed, disabled, prog, shine,
+               self._selected, self.align, self.chevron, self.fs, self.tint,
+               id(self.icon) if self.icon is not None else 0, self.radius, self.custom, ACCENT)
+        ph = FxButton._cache.get(key)
+        if ph is None:
+            img = draw_button(self.text, self.w, self.h, self.style, t, self._pressed, disabled,
+                              self.pad, prog, shine, self.radius, self.fs, self.align, self.chevron,
+                              self.icon, self.tint, self._selected, self.custom)
+            ph = ImageTk.PhotoImage(img)
+            if len(FxButton._cache) > 900:
+                FxButton._cache.clear()
+            FxButton._cache[key] = ph
+        self._ph = ph
+        self.itemconfigure(self._item, image=ph)
+
+    def configure(self, cnf=None, **kw):
+        changed = False
+        for k in list(kw):
+            if k == "text":
+                self.text = kw.pop(k)
+                changed = True
+            elif k == "state":
+                self.state = kw.pop(k)
+                changed = True
+                tk.Canvas.configure(self, cursor="arrow" if self.state == "disabled" else "hand2")
+            elif k == "command":
+                self.command = kw.pop(k)
+            elif k == "progress":
+                self._progress = kw.pop(k)
+                changed = True
+            elif k == "selected":
+                self._selected = bool(kw.pop(k))
+                changed = True
+            elif k == "busy":
+                self.busy = bool(kw.pop(k))
+                if self.busy:
+                    self._shine_tick()
+                else:
+                    self._shine = None
+                changed = True
+            elif k in ("fg_color", "text_color", "text_color_disabled", "font", "corner_radius",
+                       "border_color", "hover_color", "width", "height", "image", "compound",
+                       "anchor", "border_width", "hover"):
+                kw.pop(k)
+        if kw or cnf:
+            tk.Canvas.configure(self, cnf, **kw)
+        if changed:
+            self._render()
+
+    config = configure
+
+    # --- interaction
+    def _enter(self, e):
+        if self.state != "disabled" and self.style != "chip":
+            self._dir = 1
+            self._anim()
+
+    def _leave(self, e):
+        self._dir, self._pressed = 0, False
+        self._anim()
+
+    def _press(self, e):
+        if self.state != "disabled" and self.style != "chip":
+            self._pressed = True
+            self._render()
+
+    def _release(self, e):
+        was = self._pressed
+        self._pressed = False
+        self._render()
+        inside = 0 <= e.x < self.w + 2 * self.pad and 0 <= e.y < self.h + 2 * self.pad
+        if was and inside and self.state != "disabled" and self.command:
+            self.command()
+
+    def _anim(self):
+        if self._job is None:
+            self._job = self.after(1, self._step)
+
+    def _step(self):
+        self._job = None
+        try:
+            self._t = min(1.0, self._t + 0.25) if self._dir else max(0.0, self._t - 0.25)
+            self._render()
+        except Exception:
+            return
+        if (self._dir and self._t < 1) or (not self._dir and self._t > 0):
+            self._job = self.after(18, self._step)
+
+    def _shine_tick(self):
+        if not self.busy:
+            return
+        self._shine = ((self._shine or 0.0) + 0.07) % 1.2
+        try:
+            self._render()
+            self.after(90, self._shine_tick)
+        except Exception:
+            pass
+
+
+class NavButton(FxButton):
+    def __init__(self, master, icons, command, bg=None):
+        super().__init__(master, text="", width=48, height=48, style="nav", bg=bg, command=command,
+                         icon=icons)
+
+    def set_active(self, on):
+        FxButton.configure(self, selected=on)
+
+
+class GSelect(FxButton):
+    """Dropdown with our own popup list (no native menu)."""
+
+    def __init__(self, master, values=None, width=160, height=36, command=None, font=None,
+                 bg=None, bg_color=None, **kw):
+        self.values = list(values or [])
+        self._cmd = command
+        self._value = self.values[0] if self.values else ""
+        super().__init__(master, text=self._value, width=width, height=height, style="select",
+                         bg=bg or bg_color, font=font, chevron=True, anchor="w",
+                         command=self._open)
+
+    def get(self):
+        return self._value
+
+    def set(self, v):
+        self._value = v
+        FxButton.configure(self, text=str(v))
+
+    def configure(self, cnf=None, **kw):
+        if "values" in kw:
+            self.values = list(kw.pop("values"))
+        if "command" in kw:
+            self._cmd = kw.pop("command")
+        FxButton.configure(self, cnf, **kw)
+
+    config = configure
+
+    def _open(self):
+        open_popup(self, self.values, self._value, self._pick)
+
+    def _pick(self, v):
+        self.set(v)
+        if self._cmd:
+            self._cmd(v)
+
+
+class GSwitch(tk.Canvas):
+    def __init__(self, master, text="", variable=None, command=None, bg=None, bg_color=None, **kw):
+        self.var = variable if variable is not None else tk.BooleanVar(value=False)
+        self.command = command
+        tw = int(text_w(text, 11, "regular")) + 14 if text else 0
+        super().__init__(master, width=46 + tw, height=28, bg=bg or bg_color or detect_bg(master),
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self._item = self.create_image(0, 1, anchor="nw")
+        if text:
+            self.create_text(58, 14, anchor="w", text=text.strip(), fill=TEXT, font=("Segoe UI", 11))
+        self._t = 1.0 if self.var.get() else 0.0
+        self._job = None
+        self._cache = {}
+        self.var.trace_add("write", lambda *a: self._sync())
+        self.bind("<Button-1>", self._click)
+        self._render()
+
+    def _render(self):
+        k = round(self._t * 5)
+        if k not in self._cache:
+            self._cache[k] = ImageTk.PhotoImage(draw_toggle(k / 5))
+        self._ph = self._cache[k]
+        self.itemconfigure(self._item, image=self._ph)
+
+    def _click(self, e):
+        self.var.set(not self.var.get())
+        if self.command:
+            self.command()
+
+    def _sync(self):
+        if self._job is None:
+            self._job = self.after(1, self._step)
+
+    def _step(self):
+        self._job = None
+        goal = 1.0 if self.var.get() else 0.0
+        try:
+            self._t += 0.2 if goal > self._t else -0.2
+            if abs(goal - self._t) < 0.1:
+                self._t = goal
+            self._render()
+        except Exception:
+            return
+        if self._t != goal:
+            self._job = self.after(16, self._step)
+
+
+class GSegment(tk.Canvas):
+    """Tab strip with a sliding highlight."""
+
+    def __init__(self, master, values=None, command=None, bg=None, bg_color=None, **kw):
+        self.values, self.command = list(values or []), command
+        self.widths = [int(text_w(v, 13) + 42) for v in self.values] or [80]
+        super().__init__(master, width=sum(self.widths), height=36, bg=bg or bg_color or detect_bg(master),
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self._item = self.create_image(0, 0, anchor="nw")
+        self._idx, self._pos, self._job = 0, 0.0, None
+        self.bind("<Button-1>", self._click)
+        self._render()
+
+    def get(self):
+        return self.values[self._idx] if self.values else ""
+
+    def set(self, v):
+        if v in self.values:
+            self._go(self.values.index(v))
+
+    def _click(self, e):
+        x = 0
+        for i, wd in enumerate(self.widths):
+            if x <= e.x < x + wd:
+                if i != self._idx:
+                    self._go(i)
+                    if self.command:
+                        self.command(self.values[i])
+                return
+            x += wd
+
+    def _go(self, i):
+        self._idx = i
+        if self._job is None:
+            self._anim()
+
+    def _anim(self):
+        d = self._idx - self._pos
+        self._pos = float(self._idx) if abs(d) < 0.06 else self._pos + d * 0.45
+        try:
+            self._render()
+        except Exception:
+            return
+        self._job = self.after(16, self._anim) if self._pos != self._idx else None
+
+    def _render(self):
+        if not self.values:
+            return
+        self._ph = ImageTk.PhotoImage(draw_segment(self.values, self.widths, self._pos))
+        self.itemconfigure(self._item, image=self._ph)
+
+
+class ImageTile(tk.Canvas):
+    """A clickable picture card; render(hover) -> PIL image."""
+
+    def __init__(self, master, w, h, render, command=None, bg=None):
+        super().__init__(master, width=w, height=h, bg=bg or detect_bg(master), highlightthickness=0,
+                         bd=0, cursor="hand2" if command else "")
+        self.render_fn, self.command = render, command
+        self._item = self.create_image(0, 0, anchor="nw")
+        self._ph, self._hover = {}, False
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+        self.bind("<Button-1>", lambda e: self.command() if self.command else None)
+        self._show()
+
+    def _set_hover(self, v):
+        self._hover = v
+        self._show()
+
+    def refresh(self):
+        self._ph = {}
+        self._show()
+
+    def _show(self):
+        if self._hover not in self._ph:
+            self._ph[self._hover] = ImageTk.PhotoImage(self.render_fn(self._hover))
+        self.itemconfigure(self._item, image=self._ph[self._hover])
+
+
+class ProgressProxy:
+    """Lets the old `self.bar.set(x)` calls fill the LAUNCH button instead."""
+
+    def __init__(self, btn):
+        self.btn = btn
+
+    def set(self, v):
+        v = max(0.0, min(1.0, float(v)))
+        self.btn.configure(progress=v if v > 0 else None)
+
+
+# --- floating dropdown list
+_POP = {"tl": None}
+
+
+def close_popup(*_):
+    tl = _POP.get("tl")
+    _POP["tl"] = None
+    if tl is not None:
+        for fn in (tl.grab_release, tl.destroy):
+            try:
+                fn()
+            except Exception:
+                pass
+
+
+def open_popup(widget, values, current, on_pick, max_rows=8):
+    close_popup()
+    if not values:
+        return
+    root = widget.winfo_toplevel()
+    ROW, M = 34, 16
+    n = len(values)
+    rows = min(n, max_rows)
+    W, H = max(widget.winfo_width(), 200), rows * ROW + 16
+    tl = tk.Toplevel(root)
+    tl.overrideredirect(True)
+    tl.transient(root)
+    KEY = "#010101"
+    tl.configure(bg=KEY)
+    try:
+        tl.attributes("-transparentcolor", KEY)
+    except Exception:
+        pass
+    x = widget.winfo_rootx() - M
+    y = widget.winfo_rooty() + widget.winfo_height() + 4 - M
+    if y + H + 2 * M > tl.winfo_screenheight() - 40:
+        y = widget.winfo_rooty() - H - M - 4
+    tl.geometry(f"{W + 2 * M}x{H + 2 * M}+{x}+{y}")
+    cv = tk.Canvas(tl, width=W + 2 * M, height=H + 2 * M, bg=KEY, highlightthickness=0, bd=0)
+    cv.pack()
+    cv._ph = ImageTk.PhotoImage(card_image(W, H, 14, M))
+    cv.create_image(0, 0, anchor="nw", image=cv._ph)
+    start = values.index(current) if current in values else 0
+    st = {"off": max(0, min(n - rows, start - rows // 2)), "hov": -1}
+
+    def redraw():
+        cv.delete("row")
+        for i in range(rows):
+            v = values[st["off"] + i]
+            y0 = M + 8 + i * ROW
+            if i == st["hov"]:
+                cv.create_rectangle(M + 8, y0, M + W - 8, y0 + ROW - 2, fill="#1E2735", outline="", tags="row")
+            cv.create_text(M + 22, y0 + ROW // 2 - 1, anchor="w", text=str(v), tags="row",
+                           font=("Segoe UI Semibold" if v == current else "Segoe UI", 11),
+                           fill=ACCENT if v == current else TEXT)
+
+    def row_at(ev):
+        yy = ev.y_root - tl.winfo_rooty() - M - 8
+        xx = ev.x_root - tl.winfo_rootx()
+        i = yy // ROW
+        return int(i) if (0 <= i < rows and M <= xx <= M + W) else -1
+
+    def motion(ev):
+        i = row_at(ev)
+        if i != st["hov"]:
+            st["hov"] = i
+            redraw()
+
+    def click(ev):
+        i = row_at(ev)
+        if i >= 0:
+            v = values[st["off"] + i]
+            close_popup()
+            on_pick(v)
+        elif not (tl.winfo_rootx() <= ev.x_root < tl.winfo_rootx() + W + 2 * M
+                  and tl.winfo_rooty() <= ev.y_root < tl.winfo_rooty() + H + 2 * M):
+            close_popup()
+
+    def wheel(ev):
+        st["off"] = max(0, min(n - rows, st["off"] + (-1 if ev.delta > 0 else 1)))
+        redraw()
+    tl.bind("<Motion>", motion)
+    tl.bind("<Button-1>", click)
+    tl.bind("<MouseWheel>", wheel)
+    tl.bind("<Escape>", close_popup)
+    redraw()
+    _POP["tl"] = tl
+    try:
+        tl.grab_set()
+    except Exception:
+        pass
+    tl.focus_force()
+
+
+
+
 # ------------------------------------------------------------------ app
 class Slate(ctk.CTk):
     def __init__(self):
         super().__init__()
         ctk.set_appearance_mode("dark")
         self.title(APP_NAME)
-        self.geometry("1220x740")
-        self.minsize(1060, 680)
+        self.geometry("1280x800")
+        self.minsize(1120, 720)
         self.configure(fg_color=BG)
         try:
             self.iconbitmap(res("assets/logo.ico"))
@@ -670,7 +1484,6 @@ class Slate(ctk.CTk):
         self._rs_job = None
         self.kf, self.last_idx, self._last_t = 0.0, -1, time.perf_counter()
         self.dragging, self.resume_at, self.drag_x, self.drag_k0 = False, 0.0, 0, 0.0
-        self.ind_y = 100.0
 
         self.build_sidebar()
         self.main = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
@@ -682,44 +1495,59 @@ class Slate(ctk.CTk):
         self.bind("<F11>", self.toggle_full)
         self.bind("<Escape>", self.exit_full)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.sb.bind("<Configure>", lambda e: self.after(60, lambda: self.move_ind(self.page, False)))
         self.refresh_acct_ui()
+        self.update_chips()
         threading.Thread(target=self.load_versions, daemon=True).start()
         threading.Thread(target=self.load_news, daemon=True).start()
         threading.Thread(target=self.load_thumbs, daemon=True).start()
         self.tick()
+        self.after(300, self.style_titlebar)
+
+    def style_titlebar(self):
+        """Windows 11: colour the title bar to match the app (harmless elsewhere)."""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
+
+            def rgb(h):
+                r, g, b = hex2rgb(h)
+                return r | (g << 8) | (b << 16)
+            for attr, val in ((20, 1), (35, rgb(BG)), (34, rgb(LINE)), (36, rgb(TEXT))):
+                v = ctypes.c_int(val)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+        except Exception:
+            pass
 
     # ---------- shell
     def build_sidebar(self):
-        sb = ctk.CTkFrame(self, width=72, fg_color=SIDE, corner_radius=0)
-        sb.pack(side="left", fill="y")
-        sb.pack_propagate(False)
-        self.sb = sb
+        wrap = ctk.CTkFrame(self, width=92, fg_color=BG, corner_radius=0)
+        wrap.pack(side="left", fill="y")
+        wrap.pack_propagate(False)
+        dock = ctk.CTkFrame(wrap, fg_color=PANEL, corner_radius=28, border_width=1, border_color=LINE)
+        dock.pack(fill="both", expand=True, padx=(16, 0), pady=16)
+        self.sb = dock
         logo = ctk.CTkImage(Image.open(res("assets/logo.png")), size=(40, 40))
-        ctk.CTkLabel(sb, image=logo, text="").pack(pady=(18, 18))
-        names = ("home", "versions", "skins", "mods", "browse", "settings", "full")
-        self.icons = {n: {"mute": ctk.CTkImage(make_icon(n, MUTED), size=(26, 26)),
-                          "act": ctk.CTkImage(make_icon(n, ACCENT), size=(26, 26))} for n in names}
-
-        def nav_btn(key, side, cmd, pady):
-            b = ctk.CTkButton(sb, text="", image=self.icons[key]["mute"], width=46, height=46,
-                              corner_radius=10, fg_color="transparent", hover_color=PANEL2,
-                              command=cmd)
-            b.pack(side=side, pady=pady)
-            return b
+        ctk.CTkLabel(dock, image=logo, text="").pack(pady=(20, 14))
+        self.icons = {n: (make_icon(n, MUTED, 78), make_icon(n, "#FFFFFF", 78))
+                      for n in ("home", "versions", "skins", "mods", "browse", "settings", "full")}
         self.nav = {}
         for key in ("home", "versions", "skins", "mods", "browse"):
-            self.nav[key] = nav_btn(key, "top", lambda k=key: self.show(k), 4)
-        self.nav["settings"] = nav_btn("settings", "bottom", lambda: self.show("settings"), (4, 16))
-        self.full_btn = nav_btn("full", "bottom", self.toggle_full, 4)
-        self.nav_ind = ctk.CTkFrame(sb, width=3, height=22, fg_color=ACCENT, corner_radius=2)
-        self.nav_ind.place(x=0, y=100)
+            b = NavButton(dock, self.icons[key], lambda k=key: self.show(k), bg=PANEL)
+            b.pack(pady=1)
+            self.nav[key] = b
+        b = NavButton(dock, self.icons["settings"], lambda: self.show("settings"), bg=PANEL)
+        b.pack(side="bottom", pady=(1, 14))
+        self.nav["settings"] = b
+        self.full_btn = NavButton(dock, self.icons["full"], self.toggle_full, bg=PANEL)
+        self.full_btn.pack(side="bottom", pady=1)
 
     def show(self, key, animate=True):
+        close_popup()
         old, self.page = self.page, key
         for k, b in self.nav.items():
-            b.configure(image=self.icons[k]["act" if k == key else "mute"],
-                        fg_color=PANEL if k == key else "transparent")
+            b.set_active(k == key)
         for k, p in self.pages.items():
             if k != key:
                 p.place_forget()
@@ -728,7 +1556,6 @@ class Slate(ctk.CTk):
         page.place(x=40 if moving else 0, y=0, relwidth=1, relheight=1)
         if moving:
             self.slide(page, 40.0)
-        self.move_ind(key, moving)
         if key == "browse" and not self._browsed:
             self._browsed = True
             self.search(True)
@@ -736,6 +1563,383 @@ class Slate(ctk.CTk):
             self.render_versions()
         elif key == "skins":
             self.render_skin_tiles()
+
+    def new_page(self):
+        return ctk.CTkFrame(self.main, fg_color=BG)
+
+    def heading(self, parent, title, sub=None):
+        ctk.CTkLabel(parent, text=title, font=(HFONT, 28), text_color=TEXT
+                     ).pack(anchor="w", padx=30, pady=(26, 0 if sub else 12))
+        if sub:
+            ctk.CTkLabel(parent, text=sub, font=("Segoe UI", 12), text_color=MUTED
+                         ).pack(anchor="w", padx=31, pady=(2, 12))
+
+    def box(self, parent):
+        return ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=16,
+                            border_width=1, border_color=LINE)
+
+    # ---------- dialogs & toasts (our own, no native message boxes)
+    def dialog(self, title, text, buttons, kind="info"):
+        close_popup()
+        KEY = "#010101"
+        scrim = tk.Toplevel(self)
+        scrim.overrideredirect(True)
+        scrim.configure(bg="#000000")
+        try:
+            scrim.attributes("-alpha", 0.55)
+        except Exception:
+            pass
+        scrim.geometry(f"{self.winfo_width()}x{self.winfo_height()}+{self.winfo_rootx()}+{self.winfo_rooty()}")
+        scrim.transient(self)
+        dlg = tk.Toplevel(self)
+        dlg.overrideredirect(True)
+        dlg.transient(self)
+        dlg.configure(bg=KEY)
+        try:
+            dlg.attributes("-transparentcolor", KEY)
+        except Exception:
+            pass
+        M, W, pad = 24, 440, 28
+        cv = tk.Canvas(dlg, bg=KEY, highlightthickness=0, bd=0, width=W + 2 * M, height=300)
+        cv.pack()
+        accent = "#E5484D" if kind == "error" else ACCENT
+        cv.create_text(M + pad + 36, M + pad + 1, anchor="nw", text=title, fill=TEXT,
+                       font=("Segoe UI Semibold", 15))
+        body = cv.create_text(M + pad, M + pad + 54, anchor="nw", width=W - 2 * pad, text=text,
+                              fill="#B6C2D0", font=("Segoe UI", 11))
+        cv.update_idletasks()
+        bb = cv.bbox(body)
+        th = (bb[3] - bb[1]) if bb else 20
+        H = pad + 54 + th + 28 + 38 + pad
+        cv.configure(height=H + 2 * M)
+        cv._ph = ImageTk.PhotoImage(card_image(W, H, 22, M))
+        cv.tag_lower(cv.create_image(0, 0, anchor="nw", image=cv._ph))
+        cv.create_oval(M + pad, M + pad + 2, M + pad + 26, M + pad + 28, fill=accent, outline="")
+        cv.create_text(M + pad + 13, M + pad + 15, text="!" if kind == "error" else "i", fill="white",
+                       font=("Segoe UI Semibold", 12))
+        result = {"v": None}
+
+        def close(v=None):
+            result["v"] = v
+            for fn in (dlg.grab_release, dlg.destroy, scrim.destroy):
+                try:
+                    fn()
+                except Exception:
+                    pass
+        bx = M + W - pad
+        for label, val, style in reversed(buttons):
+            bw = max(96, int(text_w(label, 13) + 44))
+            prim = style == "primary"
+            b = FxButton(cv, ACCENT if prim else PANEL2, ACCENT_HI if prim else LINE, text=label,
+                         width=bw, height=38, bg="#10151D", font=(HFONT, 13),
+                         command=lambda v=val: close(v))
+            cv.create_window(bx - bw - b.pad, M + H - pad - 38 - b.pad, anchor="nw", window=b)
+            bx -= bw + 10
+        dlg.geometry(f"{W + 2 * M}x{H + 2 * M}+"
+                     f"{self.winfo_rootx() + (self.winfo_width() - W - 2 * M) // 2}+"
+                     f"{self.winfo_rooty() + (self.winfo_height() - H - 2 * M) // 2}")
+        dlg.bind("<Escape>", lambda e: close(None))
+        dlg.bind("<Return>", lambda e: close(buttons[-1][1]))
+        try:
+            dlg.grab_set()
+        except Exception:
+            pass
+        dlg.focus_force()
+        self.wait_window(dlg)
+        return result["v"]
+
+    def notify(self, kind, text):
+        return self.dialog("Something went wrong" if kind == "error" else "Slate Client", text,
+                           [("OK", True, "primary")], kind)
+
+    def confirm(self, title, text, yes="Confirm"):
+        return bool(self.dialog(title, text, [("Cancel", False, "glass"), (yes, True, "primary")]))
+
+    def toast(self, text):
+        try:
+            KEY, M, h = "#010101", 20, 46
+            w = int(ui_font(15, "semibold").getlength(text)) + 70
+            tl = tk.Toplevel(self)
+            tl.overrideredirect(True)
+            tl.transient(self)
+            tl.configure(bg=KEY)
+            try:
+                tl.attributes("-transparentcolor", KEY)
+            except Exception:
+                pass
+            cv = tk.Canvas(tl, width=w + 2 * M, height=h + 2 * M, bg=KEY, highlightthickness=0, bd=0)
+            cv.pack()
+            cv._ph = ImageTk.PhotoImage(card_image(w, h, 16, M, fill=(18, 24, 33, 255),
+                                                   border=hex2rgb(ACCENT) + (130,)))
+            cv.create_image(0, 0, anchor="nw", image=cv._ph)
+            cv.create_oval(M + 18, M + h // 2 - 4, M + 26, M + h // 2 + 4, fill=ACCENT, outline="")
+            cv.create_text(M + 38, M + h // 2, anchor="w", text=text, fill=TEXT, font=("Segoe UI", 11))
+            x = self.winfo_rootx() + self.winfo_width() - w - 2 * M - 10
+            y = self.winfo_rooty() + self.winfo_height() - h - 2 * M - 10
+            tl.geometry(f"{w + 2 * M}x{h + 2 * M}+{x}+{y}")
+
+            def gone():
+                try:
+                    tl.destroy()
+                except Exception:
+                    pass
+            self.after(2800, gone)
+        except Exception:
+            pass
+
+    def popup(self, kind, text):
+        self.after(0, lambda: self.notify(kind, text))
+
+    # ---------- home
+    def build_home(self):
+        f = self.new_page()
+        f.grid_columnconfigure(0, weight=1)
+        f.grid_rowconfigure(0, weight=1)
+        self.cv = tk.Canvas(f, bg=BG, highlightthickness=0, bd=0)
+        self.cv.grid(row=0, column=0, padx=(10, 12), pady=18, sticky="nsew")
+        self.cv_bg = self.cv.create_image(0, 0, anchor="nw")
+        self.cv_skin = self.cv.create_image(0, 0, anchor="nw")
+        self.cv.bind("<Configure>", self.on_cv_resize)
+        self.cv.bind("<ButtonPress-1>", self.drag_start)
+        self.cv.bind("<B1-Motion>", self.drag_move)
+        self.cv.bind("<ButtonRelease-1>", self.drag_end)
+
+        self.greet = ctk.CTkLabel(self.cv, text="Welcome", text_color=TEXT, font=(HFONT, 22),
+                                  fg_color=TOP_BG, anchor="w")
+        self.greet.place(x=28, y=22)
+        self.chips = []
+        widths = (86, 78, 96)
+        for i, wd in enumerate(widths):
+            c = FxButton(self.cv, PANEL, PANEL2, text="", width=wd, height=28, style="chip",
+                         font=("Segoe UI", 10), bg=TOP_BG)
+            c.place(x=28 + sum(widths[:i]) + 8 * i, y=66)
+            self.chips.append(c)
+        self.acct_menu = GSelect(self.cv, values=["Sign in with Microsoft"], width=230, height=40,
+                                 font=(HFONT, 13), bg=TOP_BG, command=self.on_acct_pick)
+        self.acct_menu.place(relx=1.0, x=-22, y=18, anchor="ne")
+        self.hint = ctk.CTkLabel(self.cv, text="Drag the character to rotate", text_color=MUTED,
+                                 font=("Segoe UI", 11), fg_color=BOT_BG)
+        self.hint.place(x=28, rely=1.0, y=-22, anchor="sw")
+
+        self.launch_btn = FxButton(self.cv, ACCENT, ACCENT_HI, text="LAUNCH", width=270, height=58,
+                                   font=(HFONT, 19), bg=BOT_BG, command=self.play)
+        self.launch_btn.place(relx=0.5, x=-72, rely=1.0, y=-46, anchor="s")
+        self.version = GSelect(self.cv, values=["loading..."], width=140, height=58,
+                               font=(HFONT, 15), bg=BOT_BG, command=self.on_version)
+        self.version.place(relx=0.5, x=149, rely=1.0, y=-58, anchor="s")
+        self.status = ctk.CTkLabel(self.cv, text="Fabric  +  performance mods", text_color=MUTED,
+                                   font=("Segoe UI", 11), wraplength=520, fg_color=BOT_BG)
+        self.status.place(relx=0.5, rely=1.0, y=-20, anchor="s")
+        self.bar = ProgressProxy(self.launch_btn)
+
+        right = ctk.CTkFrame(f, fg_color="transparent", width=360)
+        right.grid(row=0, column=1, padx=(0, 18), pady=18, sticky="ns")
+        right.pack_propagate(False)
+        qa = ctk.CTkFrame(right, fg_color="transparent")
+        qa.pack(side="bottom", fill="x", pady=(10, 0))
+        qa.grid_columnconfigure((0, 1), weight=1)
+        FxButton(qa, PANEL, PANEL2, text="Core mods", width=168, height=40, font=("Segoe UI Semibold", 12),
+                 command=lambda: self.show("mods")).grid(row=0, column=0, sticky="w")
+        FxButton(qa, PANEL, PANEL2, text="Game folder", width=168, height=40, font=("Segoe UI Semibold", 12),
+                 command=lambda: open_path(ROOT)).grid(row=0, column=1, sticky="e")
+        if DISCORD_URL:
+            FxButton(right, "#4752C4", "#5865F2", text="Join our Discord", width=300, height=42,
+                     font=(HFONT, 13), command=lambda: webbrowser.open(DISCORD_URL)
+                     ).pack(side="bottom", pady=(6, 0))
+        self.signin_card = self.box(right)
+        self.signin_card.pack(fill="x", pady=(0, 14))
+        ctk.CTkLabel(self.signin_card, text="Sign in to play", font=(HFONT, 17), text_color=TEXT
+                     ).pack(anchor="w", padx=20, pady=(18, 0))
+        ctk.CTkLabel(self.signin_card, text="Use the Microsoft account that owns Minecraft Java "
+                     "Edition.", text_color=MUTED, font=("Segoe UI", 11), wraplength=290,
+                     justify="left").pack(anchor="w", padx=20, pady=(2, 0))
+        FxButton(self.signin_card, ACCENT, ACCENT_HI, text="Sign in with Microsoft", width=280,
+                 height=44, font=(HFONT, 14), command=self.add_account_click
+                 ).pack(pady=(10, 10))
+        self.news_hdr = ctk.CTkLabel(right, text="What's new in Minecraft", font=(HFONT, 17),
+                                     text_color=TEXT)
+        self.news_hdr.pack(anchor="w", padx=6, pady=(0, 6))
+        self.news_box = SFrame(right, fg_color="transparent")
+        self.news_box.pack(fill="both", expand=True)
+        return f
+
+    def after_scene(self):
+        """Match the colours behind the floating hero widgets to the picture beneath them."""
+        if self.bg_pil is None:
+            return
+        w, h = self.bg_pil.size
+
+        def col(x, y):
+            r, g, b = self.bg_pil.getpixel((max(0, min(w - 1, int(x))), max(0, min(h - 1, int(y)))))[:3]
+            return "#%02x%02x%02x" % (r, g, b)
+        top = col(w * 0.12, 70)
+        for c in self.chips:
+            c.configure(bg=top)
+        self.greet.configure(fg_color=col(110, 36))
+        self.acct_menu.configure(bg=col(w - 130, 38))
+        bot = col(w / 2, h - 90)
+        self.launch_btn.configure(bg=bot)
+        self.version.configure(bg=col(w / 2 + 149, h - 90))
+        self.status.configure(fg_color=col(w / 2, h - 22))
+        self.hint.configure(fg_color=col(110, h - 22))
+
+    def on_version(self, v):
+        self.update_chips()
+        self.sync_cfg()
+
+    def update_chips(self):
+        n = sum(1 for v in getattr(self, "mod_vars", {}).values() if v.get()) \
+            or sum(1 for m in MODS.values() if m[2])
+        ver = self.version.get()
+        vals = ["Fabric", ver if ver != "loading..." else "...", f"{n} mods"]
+        for c, t in zip(self.chips, vals):
+            c.configure(text=t)
+
+    def refresh_acct_ui(self):
+        accts = list(self.accts["accounts"].values())
+        if accts and not self.active():
+            self.accts["active"] = accts[0]["id"]
+        a = self.active()
+        h = time.localtime().tm_hour
+        part = "morning" if h < 12 else "afternoon" if h < 18 else "evening"
+        if accts:
+            self.acct_menu.configure(values=[x["name"] for x in accts]
+                                     + ["Add account...", "Remove this account..."])
+            self.acct_menu.set(a["name"])
+            self.greet.configure(text=f"Good {part}, {a['name']}")
+            self.signin_card.pack_forget()                 # no login card once you're signed in
+        else:
+            self.acct_menu.configure(values=["Sign in with Microsoft"])
+            self.acct_menu.set("Not signed in")
+            self.greet.configure(text=f"Good {part}")
+            self.signin_card.pack(fill="x", pady=(0, 14), before=self.news_hdr)
+        if self.skin_sel.get("kind") == "account":
+            self.load_selected_skin()
+        if a:
+            threading.Thread(target=lambda: (self.load_my_thumb(),
+                                             self.after(0, self.render_skin_tiles)),
+                             daemon=True).start()
+
+    # ---------- news cards (Mojang's public launcher feed)
+    def load_news(self):
+        self.news = fetch_news()
+        self.after(0, self.render_news)
+        self.after(0, self.render_versions)
+
+    def load_tile_images(self, pending, size):
+        for tile, st, url in pending:
+            img = cached_image(url, size)
+            if img is not None:
+                st["img"] = img
+                self.after(0, tile.refresh)
+
+    def render_news(self):
+        for w in self.news_box.winfo_children():
+            w.destroy()
+        if not self.news:
+            ctk.CTkLabel(self.news_box, text="News unavailable right now.", text_color=MUTED,
+                         font=("Segoe UI", 12)).pack(pady=20)
+            return
+        pending = []
+        for it in self.news[:8]:
+            st = {"img": None}
+            release = it["type"] == "release"
+            tag = "RELEASE" if release else "SNAPSHOT"
+            title = it["title"].replace("Minecraft: Java Edition", "Minecraft")
+            tile = ImageTile(self.news_box, 322, 130,
+                             lambda hv, st=st, t=title, g=tag: draw_news_card(322, 130, st["img"], t, g, hv),
+                             command=(lambda v=it["version"]: self.pick_version(v, go_home=False)) if release else None,
+                             bg=BG)
+            tile.pack(pady=6, padx=(0, 6))
+            if it["image"]:
+                pending.append((tile, st, it["image"]))
+        threading.Thread(target=self.load_tile_images, args=(pending, 380), daemon=True).start()
+
+    # ---------- versions page
+    def build_versions(self):
+        f = self.new_page()
+        self.heading(f, "Versions", "Pick what to play. Fabric and your mods are set up for you.")
+        self.ver_box = SFrame(f, fg_color=BG)
+        self.ver_box.pack(fill="both", expand=True, padx=22, pady=(0, 16))
+        return f
+
+    def render_versions(self):
+        for w in self.ver_box.winfo_children():
+            w.destroy()
+        cur = self.version.get()
+        tiles = [n for n in self.news if n["type"] == "release"][:12]
+        if not tiles and self.fabric_versions:
+            tiles = [{"title": f"Minecraft {v}", "version": v, "image": None}
+                     for v in self.fabric_versions[:12]]
+        if not tiles:
+            ctk.CTkLabel(self.ver_box, text="Loading versions...", text_color=MUTED).pack(pady=30)
+            return
+        pending = []
+        for i, it in enumerate(tiles):
+            v, st = it["version"], {"img": None}
+            ok = (not self.fabric_versions) or v in self.fabric_versions
+            state = "selected" if v == cur else ("normal" if ok else "locked")
+            title = it["title"].replace("Minecraft: Java Edition", "Minecraft")
+            tile = ImageTile(self.ver_box, 196, 252,
+                             lambda hv, st=st, t=title, s=state: draw_version_tile(196, 252, st["img"], t, s, hv),
+                             command=(lambda v=v: self.pick_version(v)) if state == "normal" else None, bg=BG)
+            tile.grid(row=i // 4, column=i % 4, padx=8, pady=8)
+            if it.get("image"):
+                pending.append((tile, st, it["image"]))
+        threading.Thread(target=self.load_tile_images, args=(pending, 380), daemon=True).start()
+
+    # ---------- skins page
+    def build_skins(self):
+        f = self.new_page()
+        self.heading(f, "Skins", "Your selection shows on the Home screen. Drag the character to look around.")
+        bar = ctk.CTkFrame(f, fg_color="transparent")
+        bar.pack(fill="x", padx=28, pady=(0, 6))
+        FxButton(bar, ACCENT, ACCENT_HI, text="Import .png", width=130, height=38,
+                 font=(HFONT, 13), command=self.import_skin).pack(side="left")
+        FxButton(bar, PANEL2, LINE, text="Apply to my account", width=180, height=38,
+                 font=(HFONT, 13), command=self.apply_skin_account).pack(side="left", padx=4)
+        FxButton(bar, PANEL2, "#E5484D", text="Remove custom skin", width=170, height=38,
+                 font=(HFONT, 13), command=self.remove_custom_skin).pack(side="left")
+        ctk.CTkLabel(f, text="Selecting a skin is a preview. \"Apply to my account\" makes other "
+                     "players see it too.", text_color=MUTED, font=("Segoe UI", 11)
+                     ).pack(anchor="w", padx=31)
+        self.skin_box = SFrame(f, fg_color=BG)
+        self.skin_box.pack(fill="both", expand=True, padx=22, pady=(8, 16))
+        return f
+
+    def render_skin_tiles(self):
+        for w in self.skin_box.winfo_children():
+            w.destroy()
+        tiles = []
+        if self.active():
+            tiles.append(({"kind": "account"}, "My skin", "__me__"))
+        for label, name in PRESETS:
+            tiles.append(({"kind": "preset", "name": name}, label, name))
+        for i, p in enumerate(self.custom_skins):
+            tiles.append(({"kind": "file", "path": p}, f"Custom {i + 1}", p))
+        for i, (sel, label, key) in enumerate(tiles):
+            body, selected = self.bodies.get(key), sel == self.skin_sel
+            ImageTile(self.skin_box, 150, 230,
+                      lambda hv, b=body, l=label, s=selected: draw_skin_tile(150, 230, b, l, s, hv),
+                      command=lambda s=sel: self.choose_skin(s), bg=BG
+                      ).grid(row=i // 5, column=i % 5, padx=8, pady=8)
+        n = len(tiles)
+        ImageTile(self.skin_box, 150, 230, lambda hv: draw_import_tile(150, 230, hv),
+                  command=self.import_skin, bg=BG).grid(row=n // 5, column=n % 5, padx=8, pady=8)
+
+    # ---------- launch button state
+    def set_busy(self, busy):
+        self.busy = busy
+        self.launch_btn.configure(text="WORKING..." if busy else "LAUNCH", busy=busy)
+        if not busy:
+            self.launch_btn.configure(progress=None)
+
+    def show_setting(self, name):
+        for n, fr in self.set_pages.items():
+            fr.pack_forget()
+            self.set_btns[n].configure(selected=(n == name))
+        self.set_pages[name].pack(fill="both", expand=True)
+
 
     def slide(self, page, off):
         if self.pages.get(self.page) is not page:
@@ -746,26 +1950,6 @@ class Slate(ctk.CTk):
             return
         page.place(x=int(off), y=0, relwidth=1, relheight=1)
         self.after(16, lambda: self.slide(page, off))
-
-    def move_ind(self, key, animate=True):
-        try:
-            b = self.nav[key]
-            self.update_idletasks()
-            target = b.winfo_y() + b.winfo_height() // 2 - 11
-        except Exception:
-            return
-        if not animate:
-            self.ind_y = float(target)
-            self.nav_ind.place(x=0, y=target)
-            return
-        self._ind_anim(target)
-
-    def _ind_anim(self, target):
-        d = target - self.ind_y
-        self.ind_y = float(target) if abs(d) < 2 else self.ind_y + d * 0.4
-        self.nav_ind.place(x=0, y=int(self.ind_y))
-        if self.ind_y != target:
-            self.after(16, lambda: self._ind_anim(target))
 
     def toggle_full(self, e=None):
         self.fullscreen = not self.fullscreen
@@ -783,105 +1967,11 @@ class Slate(ctk.CTk):
             pass
         self.destroy()
 
-    def new_page(self):
-        return ctk.CTkFrame(self.main, fg_color=BG)
-
-    def heading(self, parent, title, sub=None):
-        ctk.CTkLabel(parent, text=title, font=(HFONT, 24), text_color=TEXT
-                     ).pack(anchor="w", padx=28, pady=(24, 0 if sub else 10))
-        if sub:
-            ctk.CTkLabel(parent, text=sub, font=("Segoe UI", 12), text_color=MUTED
-                         ).pack(anchor="w", padx=28, pady=(0, 10))
-
-    def box(self, parent):
-        return ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=10,
-                            border_width=1, border_color=LINE)
-
     def click_all(self, widget, cb):
         widget.bind("<Button-1>", lambda e: cb(), add="+")
         for c in widget.winfo_children():
             self.click_all(c, cb)
 
-    # ---------- home
-    def build_home(self):
-        f = self.new_page()
-        f.grid_columnconfigure(0, weight=1)
-        f.grid_rowconfigure(0, weight=1)
-        self.cv = tk.Canvas(f, bg=BG, highlightthickness=0, bd=0)
-        self.cv.grid(row=0, column=0, padx=(22, 10), pady=22, sticky="nsew")
-        self.cv_bg = self.cv.create_image(0, 0, anchor="nw")
-        self.cv_skin = self.cv.create_image(0, 0, anchor="nw")
-        self.cv.bind("<Configure>", self.on_cv_resize)
-        self.cv.bind("<ButtonPress-1>", self.drag_start)
-        self.cv.bind("<B1-Motion>", self.drag_move)
-        self.cv.bind("<ButtonRelease-1>", self.drag_end)
-
-        self.greet = ctk.CTkLabel(self.cv, text="Welcome", text_color=TEXT, font=(HFONT, 18),
-                                  fg_color=TOP_BG, anchor="w")
-        self.greet.place(x=22, y=20, anchor="nw")
-        self.acct_menu = ctk.CTkOptionMenu(
-            self.cv, values=["Sign in with Microsoft"], width=220, height=36, corner_radius=8,
-            fg_color=PANEL2, button_color=LINE, button_hover_color=ACCENT_DK,
-            dropdown_fg_color=PANEL, dropdown_hover_color=PANEL2, text_color=TEXT,
-            font=(HFONT, 13), dropdown_font=("Segoe UI", 13), dynamic_resizing=False,
-            bg_color=TOP_BG, command=self.on_acct_pick)
-        self.acct_menu.place(relx=1.0, x=-20, y=16, anchor="ne")
-        ctk.CTkLabel(self.cv, text="Drag to rotate", text_color=MUTED, font=("Segoe UI", 11),
-                     fg_color=BOT_BG).place(x=22, rely=1.0, y=-18, anchor="sw")
-
-        self.launch_btn = FxButton(
-            self.cv, ACCENT, ACCENT_HI, text="LAUNCH", width=272, height=56, corner_radius=8,
-            font=(HFONT, 18), text_color="#04131E", text_color_disabled="#D6ECFA",
-            bg_color=BOT_BG, command=self.play)
-        self.launch_btn.place(relx=0.5, x=-206, rely=1.0, y=-124, anchor="nw")
-        self.version = ctk.CTkOptionMenu(
-            self.cv, values=["loading..."], width=132, height=56, corner_radius=8,
-            fg_color=PANEL2, button_color=LINE, button_hover_color=ACCENT_DK,
-            dropdown_fg_color=PANEL, dropdown_hover_color=PANEL2, text_color=TEXT,
-            font=(HFONT, 14), dynamic_resizing=False, bg_color=BOT_BG)
-        self.version.place(relx=0.5, x=74, rely=1.0, y=-124, anchor="nw")
-        self.status = ctk.CTkLabel(self.cv, text="Fabric  +  performance mods", text_color=MUTED,
-                                   font=("Segoe UI", 11), wraplength=520, fg_color=BOT_BG)
-        self.status.place(relx=0.5, rely=1.0, y=-56, anchor="n")
-        self.bar = ctk.CTkProgressBar(self.cv, progress_color=ACCENT, fg_color=PANEL2,
-                                      height=4, width=412, bg_color=BOT_BG)
-        self.bar.set(0)
-        self.bar.place(relx=0.5, rely=1.0, y=-28, anchor="n")
-
-        right = ctk.CTkFrame(f, fg_color="transparent", width=340)
-        right.grid(row=0, column=1, padx=(0, 22), pady=22, sticky="ns")
-        right.pack_propagate(False)
-        qa = ctk.CTkFrame(right, fg_color="transparent")
-        qa.pack(side="bottom", fill="x", pady=(10, 0))
-        qa.grid_columnconfigure((0, 1), weight=1)
-        for i, (text, cmd) in enumerate((("Core mods", lambda: self.show("mods")),
-                                         ("Game folder", lambda: open_path(ROOT)))):
-            FxButton(qa, PANEL, PANEL2, text=text, height=36, corner_radius=8, border_width=1,
-                     border_color=LINE, text_color=TEXT, font=("Segoe UI", 12), command=cmd
-                     ).grid(row=0, column=i, sticky="ew", padx=(0, 6) if i == 0 else (6, 0))
-        if DISCORD_URL:
-            FxButton(right, "#4752C4", "#5865F2", text="Join our Discord", height=36,
-                     corner_radius=8, font=("Segoe UI Semibold", 12), text_color="white",
-                     command=lambda: webbrowser.open(DISCORD_URL)).pack(side="bottom", fill="x",
-                                                                         pady=(8, 0))
-        self.signin_card = self.box(right)
-        self.signin_card.pack(fill="x", pady=(0, 12))
-        ctk.CTkLabel(self.signin_card, text="Sign in to play", font=(HFONT, 16), text_color=TEXT
-                     ).pack(anchor="w", padx=18, pady=(14, 0))
-        ctk.CTkLabel(self.signin_card, text="Use the Microsoft account that owns Minecraft "
-                     "Java Edition.", text_color=MUTED, font=("Segoe UI", 11), wraplength=290,
-                     justify="left").pack(anchor="w", padx=18, pady=(2, 0))
-        FxButton(self.signin_card, ACCENT_DK, ACCENT, text="Sign in with Microsoft", height=36,
-                 corner_radius=8, font=("Segoe UI Semibold", 13), text_color=TEXT,
-                 command=self.add_account_click).pack(fill="x", padx=18, pady=(10, 16))
-        self.news_hdr = ctk.CTkLabel(right, text="What's new in Minecraft", font=(HFONT, 16),
-                                     text_color=TEXT)
-        self.news_hdr.pack(anchor="w", padx=4, pady=(0, 6))
-        self.news_box = ctk.CTkScrollableFrame(right, fg_color="transparent")
-        self.news_box.pack(fill="both", expand=True)
-        return f
-
-    # ---------- hero scene: static background + pre-baked opaque rotation frames
     def on_cv_resize(self, e):
         w, h = e.width, e.height
         if w < 400 or h < 400 or (w, h) == (self.cv_w, self.cv_h):
@@ -923,6 +2013,7 @@ class Slate(ctk.CTk):
             self.bg_pil = bg
             self.bg_photo = ImageTk.PhotoImage(bg)
             self.cv.itemconfigure(self.cv_bg, image=self.bg_photo)
+            self.after_scene()
         self.sk_photos = [ImageTk.PhotoImage(p) for p in patches]
         self.cv.coords(self.cv_skin, pos[0], pos[1])
         self.last_idx = -1
@@ -956,138 +2047,16 @@ class Slate(ctk.CTk):
             pass
         self.after(30, self.tick)
 
-    # ---------- news (Mojang's public launcher feed)
-    def load_news(self):
-        self.news = fetch_news()
-        self.after(0, self.render_news)
-        self.after(0, self.render_versions)
-
-    def render_news(self):
-        for w in self.news_box.winfo_children():
-            w.destroy()
-        if not self.news:
-            ctk.CTkLabel(self.news_box, text="News unavailable right now.", text_color=MUTED,
-                         font=("Segoe UI", 12)).pack(pady=20)
-            return
-        icons = []
-        for it in self.news[:8]:
-            card = self.box(self.news_box)
-            card.pack(fill="x", pady=5, padx=(0, 4))
-            add_hover(card)
-            ic = ctk.CTkLabel(card, text="", width=84, height=84, fg_color=PANEL2, corner_radius=8)
-            ic.pack(side="left", padx=10, pady=10)
-            if it["image"]:
-                icons.append((ic, it["image"], 84))
-            col = ctk.CTkFrame(card, fg_color="transparent")
-            col.pack(side="left", fill="both", expand=True, padx=(0, 10))
-            release = it["type"] == "release"
-            ctk.CTkLabel(col, text="RELEASE" if release else "SNAPSHOT",
-                         text_color=ACCENT if release else MUTED,
-                         font=("Segoe UI Semibold", 10)).pack(anchor="w", pady=(10, 0))
-            title = it["title"].replace("Minecraft: Java Edition", "Minecraft")
-            ctk.CTkLabel(col, text=title, text_color=TEXT, font=(HFONT, 13), wraplength=170,
-                         justify="left", anchor="w").pack(anchor="w")
-            if release:
-                self.click_all(card, lambda v=it["version"]: self.pick_version(v, go_home=False))
-        threading.Thread(target=self.load_icons, args=(icons,), daemon=True).start()
-
-    # ---------- versions page (tiles, like the other clients)
-    def build_versions(self):
-        f = self.new_page()
-        self.heading(f, "Versions", "Pick what to play. Fabric and your mods are set up for you.")
-        self.ver_box = ctk.CTkScrollableFrame(f, fg_color=BG)
-        self.ver_box.pack(fill="both", expand=True, padx=20, pady=(0, 16))
-        return f
-
-    def render_versions(self):
-        for w in self.ver_box.winfo_children():
-            w.destroy()
-        cur = self.version.get()
-        tiles = [n for n in self.news if n["type"] == "release"][:12]
-        if not tiles and self.fabric_versions:
-            tiles = [{"title": f"Minecraft {v}", "version": v, "image": None}
-                     for v in self.fabric_versions[:12]]
-        if not tiles:
-            ctk.CTkLabel(self.ver_box, text="Loading versions...", text_color=MUTED).pack(pady=30)
-            return
-        icons = []
-        for i, it in enumerate(tiles):
-            card = self.box(self.ver_box)
-            card.grid(row=i // 4, column=i % 4, padx=8, pady=8, sticky="n")
-            add_hover(card)
-            ic = ctk.CTkLabel(card, text="", width=176, height=176, fg_color=PANEL2, corner_radius=8)
-            ic.pack(padx=10, pady=(10, 6))
-            if it.get("image"):
-                icons.append((ic, it["image"], 176))
-            ctk.CTkLabel(card, text=it["title"].replace("Minecraft: Java Edition", "Minecraft"),
-                         text_color=TEXT, font=(HFONT, 13), wraplength=170).pack()
-            v = it["version"]
-            supported = (not self.fabric_versions) or v in self.fabric_versions
-            if v == cur:
-                text, base, hover, state = "Selected", ACCENT, ACCENT_HI, "disabled"
-            elif supported:
-                text, base, hover, state = "Select", PANEL2, LINE, "normal"
-            else:
-                text, base, hover, state = "No Fabric yet", PANEL, PANEL, "disabled"
-            FxButton(card, base, hover, text=text, height=32, width=170, corner_radius=8,
-                     text_color="#04131E" if v == cur else TEXT, state=state,
-                     text_color_disabled="#04131E" if v == cur else MUTED,
-                     command=lambda v=v: self.pick_version(v)).pack(padx=10, pady=(6, 12))
-        threading.Thread(target=self.load_icons, args=(icons,), daemon=True).start()
-
     def pick_version(self, v, go_home=True):
         if self.fabric_versions and v not in self.fabric_versions:
-            self.say(f"Minecraft {v} isn't available for Fabric yet")
+            self.toast(f"Minecraft {v} isn't available for Fabric yet")
             return
         self.version.set(v)
+        self.update_chips()
         self.sync_cfg()
-        self.say(f"Selected Minecraft {v}")
+        self.toast(f"Selected Minecraft {v}")
         if go_home:
             self.show("home")
-
-    # ---------- skins page (wardrobe)
-    def build_skins(self):
-        f = self.new_page()
-        self.heading(f, "Skins", "Your selection shows on the Home screen. Drag the character to look around.")
-        bar = ctk.CTkFrame(f, fg_color="transparent")
-        bar.pack(fill="x", padx=28, pady=(0, 6))
-        FxButton(bar, ACCENT_DK, ACCENT, text="Import .png", width=120, height=34, corner_radius=8,
-                 text_color=TEXT, command=self.import_skin).pack(side="left")
-        FxButton(bar, PANEL2, LINE, text="Apply to my account", width=170, height=34,
-                 corner_radius=8, text_color=TEXT, command=self.apply_skin_account
-                 ).pack(side="left", padx=8)
-        FxButton(bar, PANEL2, DANGER, text="Remove custom skin", width=160, height=34,
-                 corner_radius=8, text_color=TEXT, command=self.remove_custom_skin).pack(side="left")
-        ctk.CTkLabel(f, text="Selecting a skin is a preview. \"Apply to my account\" makes other "
-                     "players see it too.", text_color=MUTED, font=("Segoe UI", 11)
-                     ).pack(anchor="w", padx=30)
-        self.skin_box = ctk.CTkScrollableFrame(f, fg_color=BG)
-        self.skin_box.pack(fill="both", expand=True, padx=20, pady=(8, 16))
-        return f
-
-    def render_skin_tiles(self):
-        for w in self.skin_box.winfo_children():
-            w.destroy()
-        tiles = []
-        if self.active():
-            tiles.append(({"kind": "account"}, "My skin", "__me__"))
-        for label, name in PRESETS:
-            tiles.append(({"kind": "preset", "name": name}, label, name))
-        for i, p in enumerate(self.custom_skins):
-            tiles.append(({"kind": "file", "path": p}, f"Custom {i + 1}", p))
-        for i, (sel, label, key) in enumerate(tiles):
-            body = self.bodies.get(key)
-            ci = ctk.CTkImage(body, size=(80, 160)) if body is not None else None
-            FxButton(self.skin_box, PANEL, PANEL2, text=label, image=ci, compound="top",
-                     width=140, height=226, corner_radius=10, border_width=2,
-                     border_color=ACCENT if sel == self.skin_sel else LINE, text_color=TEXT,
-                     font=(HFONT, 13), command=lambda s=sel: self.choose_skin(s)
-                     ).grid(row=i // 5, column=i % 5, padx=8, pady=8)
-        n = len(tiles)
-        FxButton(self.skin_box, PANEL, PANEL2, text="Import\n.png", width=140, height=226,
-                 corner_radius=10, border_width=1, border_color=LINE, text_color=MUTED,
-                 font=(HFONT, 14), command=self.import_skin
-                 ).grid(row=n // 5, column=n % 5, padx=8, pady=8)
 
     def save_cfg(self):
         try:
@@ -1159,7 +2128,7 @@ class Slate(ctk.CTk):
             dest = SKIN_DIR / f"custom_{int(time.time())}.png"
             im.convert("RGBA").save(dest)
         except Exception as e:
-            messagebox.showerror("Slate Client", str(e))
+            self.notify("error", str(e))
             return
         key = str(dest)
         self.custom_skins.append(key)
@@ -1169,7 +2138,7 @@ class Slate(ctk.CTk):
 
     def remove_custom_skin(self):
         if self.skin_sel.get("kind") != "file":
-            messagebox.showinfo("Slate Client", "Select one of your custom skins first.")
+            self.notify("info", "Select one of your custom skins first.")
             return
         p = self.skin_sel["path"]
         if p in self.custom_skins:
@@ -1183,10 +2152,10 @@ class Slate(ctk.CTk):
 
     def apply_skin_account(self):
         if not self.active():
-            messagebox.showinfo("Slate Client", "Sign in first, then you can apply a skin.")
+            self.notify("info", "Sign in first, then you can apply a skin.")
             return
         if self.skin_sel.get("kind") == "account":
-            messagebox.showinfo("Slate Client", "That already is your account's skin. "
+            self.notify("info", "That already is your account's skin. "
                                 "Pick another one first.")
             return
         img, slim = self.skin_img.copy(), is_slim(self.skin_img)
@@ -1213,7 +2182,6 @@ class Slate(ctk.CTk):
                 self.popup("error", f"Could not change the skin:\n{e}")
         threading.Thread(target=work, daemon=True).start()
 
-    # ---------- accounts
     def active(self):
         return self.accts["accounts"].get(self.accts.get("active"))
 
@@ -1225,31 +2193,6 @@ class Slate(ctk.CTk):
         if make_active:
             self.accts["active"] = s["id"]
         self.save_accts()
-
-    def refresh_acct_ui(self):
-        accts = list(self.accts["accounts"].values())
-        if accts and not self.active():
-            self.accts["active"] = accts[0]["id"]
-        a = self.active()
-        h = time.localtime().tm_hour
-        part = "morning" if h < 12 else "afternoon" if h < 18 else "evening"
-        if accts:
-            self.acct_menu.configure(values=[x["name"] for x in accts]
-                                     + ["Add account...", "Remove this account..."])
-            self.acct_menu.set(a["name"])
-            self.greet.configure(text=f"Good {part}, {a['name']}")
-            self.signin_card.pack_forget()                 # no login card once you're signed in
-        else:
-            self.acct_menu.configure(values=["Sign in with Microsoft"])
-            self.acct_menu.set("Not signed in")
-            self.greet.configure(text=f"Good {part}")
-            self.signin_card.pack(fill="x", pady=(0, 12), before=self.news_hdr)
-        if self.skin_sel.get("kind") == "account":
-            self.load_selected_skin()
-        if a:
-            threading.Thread(target=lambda: (self.load_my_thumb(),
-                                             self.after(0, self.render_skin_tiles)),
-                             daemon=True).start()
 
     def on_acct_pick(self, choice):
         a = self.active()
@@ -1264,7 +2207,7 @@ class Slate(ctk.CTk):
                     self.accts["active"] = aid
                     self.save_accts()
                     self.refresh_acct_ui()
-                    self.say(f"Switched to {choice}")
+                    self.toast(f"Switched to {choice}")
                     return
 
     def add_account_click(self):
@@ -1281,7 +2224,7 @@ class Slate(ctk.CTk):
         a = self.active()
         if not a or self.busy:
             return
-        if not messagebox.askyesno(
+        if not self.confirm(
                 "Remove account",
                 f"Remove {a['name']} from Slate?\nThis only signs it out of the launcher."):
             return
@@ -1289,10 +2232,6 @@ class Slate(ctk.CTk):
         self.accts["active"] = next(iter(self.accts["accounts"]), None)
         self.save_accts()
         self.refresh_acct_ui()
-
-    def popup(self, kind, text):
-        fn = messagebox.showerror if kind == "error" else messagebox.showinfo
-        self.after(0, lambda: fn("Slate Client", text))
 
     def login_blocking(self):
         """Opens the Microsoft page (asking WHICH account) and waits for the sign-in.
@@ -1392,11 +2331,10 @@ class Slate(ctk.CTk):
     def on_ram(self, v):
         self.ram_lbl.configure(text=f"{int(v)} GB")
 
-    # ---------- core mods page
     def build_mods(self):
         f = self.new_page()
         self.heading(f, "Core mods", "Installed automatically on every launch while switched on")
-        sc = ctk.CTkScrollableFrame(f, fg_color=BG)
+        sc = SFrame(f, fg_color=BG)
         sc.pack(fill="both", expand=True, padx=20, pady=(0, 16))
         saved = self.cfg.get("mods", {})
         self.mod_vars = {}
@@ -1411,7 +2349,8 @@ class Slate(ctk.CTk):
             add_hover(row)
             var = ctk.BooleanVar(value=saved.get(slug, default))
             self.mod_vars[slug] = var
-            ctk.CTkSwitch(row, text="", variable=var, width=46, progress_color=ACCENT
+            var.trace_add("write", lambda *a: self.update_chips())
+            GSwitch(row, text="", variable=var, width=46, progress_color=ACCENT
                           ).pack(side="left", padx=16, pady=12)
             col = ctk.CTkFrame(row, fg_color="transparent")
             col.pack(side="left")
@@ -1419,13 +2358,12 @@ class Slate(ctk.CTk):
             ctk.CTkLabel(col, text=desc, text_color=MUTED, font=("Segoe UI", 11)).pack(anchor="w")
         return f
 
-    # ---------- browse page
     def build_browse(self):
         f = self.new_page()
         self.heading(f, "Browse", "Everything on Modrinth: mods, resource packs and shaders")
         top = ctk.CTkFrame(f, fg_color="transparent")
         top.pack(fill="x", padx=28)
-        self.kind = ctk.CTkSegmentedButton(
+        self.kind = GSegment(
             top, values=["Mods", "Resource Packs", "Shaders", "Installed"], fg_color=PANEL,
             selected_color=LINE, selected_hover_color=LINE, unselected_color=PANEL,
             unselected_hover_color=PANEL2, text_color=TEXT, command=self.on_kind)
@@ -1440,28 +2378,28 @@ class Slate(ctk.CTk):
 
         r2 = ctk.CTkFrame(f, fg_color="transparent")
         r2.pack(fill="x", padx=28, pady=(8, 0))
-        menu = dict(height=28, corner_radius=8, fg_color=PANEL2, button_color=LINE,
+        menu = dict(height=34, corner_radius=8, fg_color=PANEL2, button_color=LINE,
                     button_hover_color=ACCENT_DK, dropdown_fg_color=PANEL,
                     dropdown_hover_color=PANEL2, text_color=TEXT)
-        self.sort_menu = ctk.CTkOptionMenu(r2, values=list(SORTS), width=150,
+        self.sort_menu = GSelect(r2, values=list(SORTS), width=150,
                                            command=lambda _: self.search(True), **menu)
         self.sort_menu.set("Most downloaded")
         self.sort_menu.pack(side="left")
         self.cat_map = {}
-        self.cat_menu = ctk.CTkOptionMenu(r2, values=["All categories"], width=170,
+        self.cat_menu = GSelect(r2, values=["All categories"], width=170,
                                           command=lambda _: self.search(True), **menu)
         self.cat_menu.pack(side="left", padx=8)
         self.match_var = ctk.BooleanVar(value=True)
-        ctk.CTkSwitch(r2, text="Match my game version", variable=self.match_var,
+        GSwitch(r2, text="Match my game version", variable=self.match_var,
                       progress_color=ACCENT, text_color=MUTED, font=("Segoe UI", 11),
                       command=lambda: self.search(True)).pack(side="left", padx=10)
 
         self.trend_hdr = ctk.CTkLabel(f, text="Trending", font=(HFONT, 15), text_color=TEXT)
-        self.trend = ctk.CTkScrollableFrame(f, orientation="horizontal", height=178,
+        self.trend = SFrame(f, orientation="horizontal", height=178,
                                             fg_color="transparent")
         self.trend_hdr.pack(anchor="w", padx=30, pady=(10, 0))
         self.trend.pack(fill="x", padx=20)
-        self.results = ctk.CTkScrollableFrame(f, fg_color=BG)
+        self.results = SFrame(f, fg_color=BG)
         self.results.pack(fill="both", expand=True, padx=20, pady=8)
         pg = ctk.CTkFrame(f, fg_color="transparent")
         pg.pack(fill="x", padx=28, pady=(0, 12))
@@ -1694,7 +2632,7 @@ class Slate(ctk.CTk):
         for slug in ("iris", "sodium"):
             if slug in self.mod_vars:
                 self.mod_vars[slug].set(True)
-        self.say("Shader installed. Iris is switched on in Core mods.")
+        self.toast("Shader installed. Iris is switched on in Core mods.")
 
     def fetch_file(self, project, mc, dest, loader=True, strict=True, seen=None):
         """Download the newest compatible file (+ required dependencies for mods)."""
@@ -1726,7 +2664,6 @@ class Slate(ctk.CTk):
                     self.fetch_file(pid, mc, dest, loader, strict, seen)
         return True
 
-    # ---------- settings page (sections, like the other clients)
     def setting_row(self, parent, title, desc=""):
         row = self.box(parent)
         row.pack(fill="x", pady=5)
@@ -1761,17 +2698,17 @@ class Slate(ctk.CTk):
 
         g = section("General")
         r = self.setting_row(g, "When the game starts", "What the launcher does after Minecraft opens.")
-        self.close_menu = ctk.CTkOptionMenu(r, values=["Keep launcher open", "Minimize launcher",
+        self.close_menu = GSelect(r, values=["Keep launcher open", "Minimize launcher",
                                                        "Close launcher"], **om)
         self.close_menu.set(self.cfg.get("close", "Keep launcher open"))
         self.close_menu.pack()
         r = self.setting_row(g, "Auto-rotate the character", "Turn off on slow computers.")
         self.anim_var = ctk.BooleanVar(value=self.cfg.get("anim", True))
-        ctk.CTkSwitch(r, text="", variable=self.anim_var, progress_color=ACCENT).pack()
+        GSwitch(r, text="", variable=self.anim_var, progress_color=ACCENT).pack()
 
         gm = section("Game")
         r = self.setting_row(gm, "Window size", "Size of the Minecraft window when it opens.")
-        self.size_menu = ctk.CTkOptionMenu(r, values=["Default", "1280x720", "1600x900",
+        self.size_menu = GSelect(r, values=["Default", "1280x720", "1600x900",
                                                       "1920x1080"], **om)
         self.size_menu.set(self.cfg.get("size", "Default"))
         self.size_menu.pack()
@@ -1791,12 +2728,12 @@ class Slate(ctk.CTk):
         self.ram.pack()
         r = self.setting_row(pf, "Optimized Java flags", "Tuned garbage collection for smoother frametimes.")
         self.opt_flags = ctk.BooleanVar(value=self.cfg.get("flags", True))
-        ctk.CTkSwitch(r, text="", variable=self.opt_flags, progress_color=ACCENT).pack()
+        GSwitch(r, text="", variable=self.opt_flags, progress_color=ACCENT).pack()
 
         ap = section("Appearance")
         r = self.setting_row(ap, "Colour theme", "Restart Slate after changing it.")
-        self.theme_menu = ctk.CTkOptionMenu(
-            r, values=list(THEMES), command=lambda v: (self.sync_cfg(), self.say(
+        self.theme_menu = GSelect(
+            r, values=list(THEMES), command=lambda v: (self.sync_cfg(), self.toast(
                 "Restart Slate to apply the new colours")), **om)
         self.theme_menu.set(THEME)
         self.theme_menu.pack()
@@ -1821,15 +2758,6 @@ class Slate(ctk.CTk):
         self.show_setting("General")
         return f
 
-    def show_setting(self, name):
-        for n, fr in self.set_pages.items():
-            fr.pack_forget()
-            b = self.set_btns[n]
-            b._fx_base = LINE if n == name else PANEL
-            safe(b, fg_color=b._fx_base)
-        self.set_pages[name].pack(fill="both", expand=True)
-
-    # ---------- versions & config
     def load_versions(self):
         try:
             vs = mll.fabric.get_stable_minecraft_versions()
@@ -1842,6 +2770,7 @@ class Slate(ctk.CTk):
             self.version.configure(values=vs)
             self.version.set(self.cfg.get("version", vs[0]) if vs else "")
             self.render_versions()
+            self.update_chips()
         self.after(0, apply)
 
     def sync_cfg(self):
@@ -1853,23 +2782,6 @@ class Slate(ctk.CTk):
         if self.version.get() != "loading...":
             self.cfg["version"] = self.version.get()
         self.save_cfg()
-
-    # ---------- launch
-    def set_busy(self, busy):
-        self.busy = busy
-        self.launch_btn.fx_lock = busy
-        self.launch_btn.configure(state="disabled" if busy else "normal",
-                                  text="WORKING..." if busy else "LAUNCH")
-        if busy:
-            self.pulse(0.0)
-        else:
-            safe(self.launch_btn, fg_color=ACCENT)
-
-    def pulse(self, t):
-        if not self.busy:
-            return
-        safe(self.launch_btn, fg_color=lerp_color(ACCENT_DK, ACCENT, (math.sin(t) + 1) / 2))
-        self.after(60, lambda: self.pulse(t + 0.3))
 
     def play(self):
         if self.busy or self.version.get() == "loading...":
