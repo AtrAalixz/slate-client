@@ -7,6 +7,7 @@ import json
 import math
 import os
 import random
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, 
 
 # ------------------------------------------------------------------ config
 APP_NAME = "Slate Client"
+APP_VERSION = "1.6"
 CLIENT_ID = "db114934-5b66-4fdc-b20c-f363a2a26ce8"   # Azure app id (Microsoft login)
 REDIRECT_URI = "http://localhost:3000/login"
 DISCORD_URL = ""        # put your Discord invite link here to show a Join button
@@ -690,7 +692,7 @@ def wrap_text(text, font, maxw, lines=2):
 
 def draw_button(text, w, h, style="primary", hover=0.0, pressed=False, disabled=False, pad=0,
                 progress=None, shine=None, radius=None, fs=14, align="center", chevron=False,
-                icon=None, tint=None, selected=False, custom=None):
+                icon=None, tint=None, selected=False, custom=None, tcolor=None):
     """Return an RGBA picture of a button. style: primary | custom | danger | accent | glass |
     select | ghost | chip | nav."""
     S = 3
@@ -768,7 +770,7 @@ def draw_button(text, w, h, style="primary", hover=0.0, pressed=False, disabled=
 
     tl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     td = ImageDraw.Draw(tl)
-    col = hex2rgb(TEXT) if not grad_style else (255, 255, 255)
+    col = hex2rgb(tcolor) if tcolor else (hex2rgb(TEXT) if not grad_style else (255, 255, 255))
     alpha = 110 if disabled else 255
     if icon is not None:
         ic = icon[1] if (selected and isinstance(icon, tuple)) else (icon[0] if isinstance(icon, tuple) else icon)
@@ -1002,6 +1004,77 @@ def draw_import_tile(w, h, hover=False):
     return card.resize((w, h), Image.LANCZOS)
 
 
+QUALITY = {"Performance": (36, 2), "Balanced": (72, 2), "Quality": (96, 3)}
+
+
+def total_ram_mb():
+    """Installed RAM in MB (falls back to 16 GB if it can't be read)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MEMSTAT(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("sullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MEMSTAT()
+            m.dwLength = ctypes.sizeof(MEMSTAT)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return int(m.ullTotalPhys / 1048576)
+        return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1048576)
+    except Exception:
+        return 16384
+
+
+def set_autostart(on):
+    """Start Slate with Windows (per-user registry entry). Returns False if unsupported."""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run",
+                             0, winreg.KEY_SET_VALUE)
+        if on:
+            cmd = f'"{sys.executable}"' if getattr(sys, "frozen", False) \
+                else f'"{sys.executable}" "{os.path.abspath(sys.argv[0])}"'
+            winreg.SetValueEx(key, "SlateClient", 0, winreg.REG_SZ, cmd)
+        else:
+            try:
+                winreg.DeleteValue(key, "SlateClient")
+            except FileNotFoundError:
+                pass
+        winreg.CloseKey(key)
+        return True
+    except Exception:
+        return False
+
+
+def draw_swatch(w, h, name, selected, hover=False):
+    """Theme colour chip: a gradient dot with the theme's own two colours."""
+    S = 3
+    W, H = w * S, h * S
+    a, _hi, _dk, b = THEMES[name]
+    card = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(card)
+    d.rounded_rectangle((0, 0, W - 1, H - 1), radius=16 * S, fill=(255, 255, 255, 22 if hover else 12))
+    ring = hex2rgb(a) + (255,) if selected else (255, 255, 255, 34)
+    d.rounded_rectangle((0, 0, W - 1, H - 1), radius=16 * S, outline=ring, width=2 * S if selected else S)
+    r, cx, cy = 22 * S, W // 2, int(H * 0.40)
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse((cx - r - 4 * S, cy - r, cx + r + 4 * S, cy + r + 8 * S), fill=hex2rgb(a) + (110,))
+    card.alpha_composite(glow.filter(ImageFilter.GaussianBlur(9 * S)))
+    dot = hgrad(2 * r, 2 * r, a, b)
+    m = Image.new("L", (2 * r, 2 * r), 0)
+    ImageDraw.Draw(m).ellipse((0, 0, 2 * r - 1, 2 * r - 1), fill=255)
+    card.paste(dot, (cx - r, cy - r), m)
+    d.text((W / 2, H - 20 * S), name, font=ui_font(int(11.5 * S * 1.2), "semibold"),
+           fill=(255, 255, 255, 255) if selected else (176, 188, 202, 255), anchor="mm")
+    card.putalpha(ImageChops.multiply(card.getchannel("A"), rr(W, H, 16 * S)))
+    return card.resize((w, h), Image.LANCZOS)
+
+
 # ------------------------------------------------------------------ UI kit: widgets
 _NEUTRAL = {"#11151C", "#1A212B", "#252E3B", "#0B0E13", "#080A0E"}
 
@@ -1037,11 +1110,13 @@ class FxButton(tk.Canvas):
     """Custom-drawn button: gradient + glow, glass, accent, chip or nav. The colour arguments
     are only used to pick a style, so existing call sites keep working."""
     _cache = {}
+    REDUCE = False
 
     def __init__(self, master, base=None, hover=None, text="", width=120, height=36,
                  corner_radius=None, command=None, state="normal", font=None, style=None,
                  bg=None, bg_color=None, anchor="center", border_color=None, icon=None,
-                 chevron=False, **kw):
+                 chevron=False, tcolor=None, **kw):
+        self.tcolor = tcolor
         self.style = style or ("primary" if base == ACCENT else "accent" if base == ACCENT_DK
                                else "custom" if base == "#4752C4" else "glass")
         self.custom = (base, hover) if self.style == "custom" else None
@@ -1074,12 +1149,12 @@ class FxButton(tk.Canvas):
         t = round(self._t * 4) / 4
         key = (self.text, self.style, self.w, self.h, t, self._pressed, disabled, prog, shine,
                self._selected, self.align, self.chevron, self.fs, self.tint,
-               id(self.icon) if self.icon is not None else 0, self.radius, self.custom, ACCENT)
+               id(self.icon) if self.icon is not None else 0, self.radius, self.custom, ACCENT, self.tcolor)
         ph = FxButton._cache.get(key)
         if ph is None:
             img = draw_button(self.text, self.w, self.h, self.style, t, self._pressed, disabled,
                               self.pad, prog, shine, self.radius, self.fs, self.align, self.chevron,
-                              self.icon, self.tint, self._selected, self.custom)
+                              self.icon, self.tint, self._selected, self.custom, self.tcolor)
             ph = ImageTk.PhotoImage(img)
             if len(FxButton._cache) > 900:
                 FxButton._cache.clear()
@@ -1153,7 +1228,10 @@ class FxButton(tk.Canvas):
     def _step(self):
         self._job = None
         try:
-            self._t = min(1.0, self._t + 0.25) if self._dir else max(0.0, self._t - 0.25)
+            if FxButton.REDUCE:
+                self._t = 1.0 if self._dir else 0.0
+            else:
+                self._t = min(1.0, self._t + 0.25) if self._dir else max(0.0, self._t - 0.25)
             self._render()
         except Exception:
             return
@@ -1470,6 +1548,7 @@ class Slate(ctk.CTk):
         self.login_lock = threading.Lock()
         self.fullscreen = False
         self.page = "home"
+        self.tick_ms = 30
         self._browsed, self._max = False, 1
         self.page_no, self.total = 0, 0
         self.news, self.fabric_versions = [], []
@@ -1497,6 +1576,7 @@ class Slate(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.refresh_acct_ui()
         self.update_chips()
+        self.apply_runtime()
         threading.Thread(target=self.load_versions, daemon=True).start()
         threading.Thread(target=self.load_news, daemon=True).start()
         threading.Thread(target=self.load_thumbs, daemon=True).start()
@@ -1552,7 +1632,7 @@ class Slate(ctk.CTk):
             if k != key:
                 p.place_forget()
         page = self.pages[key]
-        moving = animate and key != old
+        moving = animate and key != old and not self.cfg.get("reduce_motion", False)
         page.place(x=40 if moving else 0, y=0, relwidth=1, relheight=1)
         if moving:
             self.slide(page, 40.0)
@@ -1934,11 +2014,6 @@ class Slate(ctk.CTk):
         if not busy:
             self.launch_btn.configure(progress=None)
 
-    def show_setting(self, name):
-        for n, fr in self.set_pages.items():
-            fr.pack_forget()
-            self.set_btns[n].configure(selected=(n == name))
-        self.set_pages[name].pack(fill="both", expand=True)
 
 
     def slide(self, page, off):
@@ -1960,12 +2035,6 @@ class Slate(ctk.CTk):
             self.fullscreen = False
             self.attributes("-fullscreen", False)
 
-    def on_close(self):
-        try:
-            self.sync_cfg()
-        except Exception:
-            pass
-        self.destroy()
 
     def click_all(self, widget, cb):
         widget.bind("<Button-1>", lambda e: cb(), add="+")
@@ -1999,7 +2068,8 @@ class Slate(ctk.CTk):
         def work():
             try:
                 bg = old_bg if old_bg is not None else make_scene(w, h)
-                patches, pos = build_patches(render_skin(skin, S), bg, w, S, feet)
+                K, ss = QUALITY.get(self.cfg.get("quality", "Balanced"), (72, 2))
+                patches, pos = build_patches(render_skin(skin, S, K=K, ss=ss), bg, w, S, feet)
             except Exception:
                 APP_LOG.write_text(traceback.format_exc())
                 return
@@ -2045,7 +2115,7 @@ class Slate(ctk.CTk):
                     self.cv.itemconfigure(self.cv_skin, image=self.sk_photos[idx])
         except Exception:
             pass
-        self.after(30, self.tick)
+        self.after(self.tick_ms, self.tick)
 
     def pick_version(self, v, go_home=True):
         if self.fabric_versions and v not in self.fabric_versions:
@@ -2328,8 +2398,6 @@ class Slate(ctk.CTk):
     def say(self, text):
         self.after(0, lambda: self.status.configure(text=text))
 
-    def on_ram(self, v):
-        self.ram_lbl.configure(text=f"{int(v)} GB")
 
     def build_mods(self):
         f = self.new_page()
@@ -2664,99 +2732,7 @@ class Slate(ctk.CTk):
                     self.fetch_file(pid, mc, dest, loader, strict, seen)
         return True
 
-    def setting_row(self, parent, title, desc=""):
-        row = self.box(parent)
-        row.pack(fill="x", pady=5)
-        left = ctk.CTkFrame(row, fg_color="transparent")
-        left.pack(side="left", padx=16, pady=12)
-        ctk.CTkLabel(left, text=title, font=(HFONT, 14), text_color=TEXT).pack(anchor="w")
-        if desc:
-            ctk.CTkLabel(left, text=desc, font=("Segoe UI", 11), text_color=MUTED,
-                         wraplength=330, justify="left").pack(anchor="w")
-        right = ctk.CTkFrame(row, fg_color="transparent")
-        right.pack(side="right", padx=16)
-        return right
 
-    def build_settings(self):
-        f = self.new_page()
-        self.heading(f, "Settings")
-        body = ctk.CTkFrame(f, fg_color="transparent")
-        body.pack(fill="both", expand=True, padx=28, pady=(0, 20))
-        side = self.box(body)
-        side.pack(side="left", fill="y", padx=(0, 14))
-        content = ctk.CTkFrame(body, fg_color="transparent")
-        content.pack(side="left", fill="both", expand=True)
-        om = dict(height=30, width=210, corner_radius=8, fg_color=PANEL2, button_color=LINE,
-                  button_hover_color=ACCENT_DK, dropdown_fg_color=PANEL,
-                  dropdown_hover_color=PANEL2, text_color=TEXT, dynamic_resizing=False)
-        self.set_pages, self.set_btns = {}, {}
-
-        def section(name):
-            fr = ctk.CTkFrame(content, fg_color="transparent")
-            self.set_pages[name] = fr
-            return fr
-
-        g = section("General")
-        r = self.setting_row(g, "When the game starts", "What the launcher does after Minecraft opens.")
-        self.close_menu = GSelect(r, values=["Keep launcher open", "Minimize launcher",
-                                                       "Close launcher"], **om)
-        self.close_menu.set(self.cfg.get("close", "Keep launcher open"))
-        self.close_menu.pack()
-        r = self.setting_row(g, "Auto-rotate the character", "Turn off on slow computers.")
-        self.anim_var = ctk.BooleanVar(value=self.cfg.get("anim", True))
-        GSwitch(r, text="", variable=self.anim_var, progress_color=ACCENT).pack()
-
-        gm = section("Game")
-        r = self.setting_row(gm, "Window size", "Size of the Minecraft window when it opens.")
-        self.size_menu = GSelect(r, values=["Default", "1280x720", "1600x900",
-                                                      "1920x1080"], **om)
-        self.size_menu.set(self.cfg.get("size", "Default"))
-        self.size_menu.pack()
-        r = self.setting_row(gm, "Game folder", "Worlds, mods, packs and screenshots live here.")
-        FxButton(r, PANEL2, LINE, text="Open", width=110, height=30, corner_radius=8,
-                 text_color=TEXT, command=lambda: open_path(ROOT)).pack()
-
-        pf = section("Performance")
-        r = self.setting_row(pf, "Memory", "RAM for Minecraft. 4 to 6 GB suits most PCs.")
-        self.ram_lbl = ctk.CTkLabel(r, text="", text_color=ACCENT, font=("Segoe UI", 13))
-        self.ram_lbl.pack(anchor="e")
-        self.ram = ctk.CTkSlider(r, from_=2, to=16, number_of_steps=14, width=210,
-                                 progress_color=ACCENT, button_color=ACCENT,
-                                 button_hover_color=ACCENT_HI, command=self.on_ram)
-        self.ram.set(self.cfg.get("ram", 4))
-        self.on_ram(self.ram.get())
-        self.ram.pack()
-        r = self.setting_row(pf, "Optimized Java flags", "Tuned garbage collection for smoother frametimes.")
-        self.opt_flags = ctk.BooleanVar(value=self.cfg.get("flags", True))
-        GSwitch(r, text="", variable=self.opt_flags, progress_color=ACCENT).pack()
-
-        ap = section("Appearance")
-        r = self.setting_row(ap, "Colour theme", "Restart Slate after changing it.")
-        self.theme_menu = GSelect(
-            r, values=list(THEMES), command=lambda v: (self.sync_cfg(), self.toast(
-                "Restart Slate to apply the new colours")), **om)
-        self.theme_menu.set(THEME)
-        self.theme_menu.pack()
-
-        ab = section("About")
-        r = self.setting_row(ab, "Slate Client 1.5", "Not an official Minecraft product. "
-                             "Not affiliated with Mojang or Microsoft.")
-        for text, p in (("Game log", GAME_LOG), ("Launcher log", APP_LOG)):
-            FxButton(r, PANEL2, LINE, text=f"Open {text.lower()}", width=150, height=30,
-                     corner_radius=8, text_color=TEXT,
-                     command=lambda p=p: open_path(p) if Path(p).exists() else None
-                     ).pack(pady=2)
-        ctk.CTkLabel(ab, text=f"Files: {ROOT}", text_color=MUTED, font=("Segoe UI", 11)
-                     ).pack(anchor="w", pady=10)
-
-        for i, name in enumerate(self.set_pages):
-            b = FxButton(side, PANEL, PANEL2, text=name, anchor="w", width=170, height=36,
-                         corner_radius=8, text_color=TEXT, font=("Segoe UI", 13),
-                         command=lambda n=name: self.show_setting(n))
-            b.pack(padx=10, pady=(10 if i == 0 else 3, 3))
-            self.set_btns[name] = b
-        self.show_setting("General")
-        return f
 
     def load_versions(self):
         try:
@@ -2773,15 +2749,6 @@ class Slate(ctk.CTk):
             self.update_chips()
         self.after(0, apply)
 
-    def sync_cfg(self):
-        self.cfg.update({"ram": int(self.ram.get()), "flags": self.opt_flags.get(),
-                         "anim": self.anim_var.get(), "skin": self.skin_sel,
-                         "custom_skins": self.custom_skins, "close": self.close_menu.get(),
-                         "size": self.size_menu.get(), "theme": self.theme_menu.get(),
-                         "mods": {k: v.get() for k, v in self.mod_vars.items()}})
-        if self.version.get() != "loading...":
-            self.cfg["version"] = self.version.get()
-        self.save_cfg()
 
     def play(self):
         if self.busy or self.version.get() == "loading...":
@@ -2812,9 +2779,15 @@ class Slate(ctk.CTk):
         if mode == "Minimize launcher":
             self.iconify()
         elif mode == "Close launcher":
-            self.on_close()
+            self.quit_app()
 
     def find_java(self, mc, cb):
+        custom = (self.cfg.get("java_path") or "").strip()
+        if self.cfg.get("java_custom") and custom:
+            if Path(custom).exists():
+                return custom
+            raise RuntimeError(f"The Java you chose can't be found:\n{custom}\n\n"
+                               "Fix it in Settings > Java & Memory or turn off \"Use my own Java\".")
         comp = None
         try:
             comp = json.loads((ROOT / "versions" / mc / f"{mc}.json").read_text()
@@ -2855,16 +2828,32 @@ class Slate(ctk.CTk):
         vid = f"fabric-loader-{mll.fabric.get_latest_loader_version()}-{mc}"
         self.sync_mods(mc, game_dir / "mods")
 
-        jvm = [f"-Xmx{self.cfg['ram']}G", "-Xms1G"] + (JVM_FLAGS if self.cfg["flags"] else [])
+        ram_mb = int(self.cfg.get("ram_mb") or int(self.cfg.get("ram", 4)) * 1024)
+        jvm = [f"-Xmx{ram_mb}M", f"-Xms{min(1024, ram_mb)}M"] + (JVM_FLAGS if self.cfg.get("flags", True) else [])
+        extra = (self.cfg.get("jvm_args") or "").strip()
+        if extra:
+            jvm += shlex.split(extra, posix=(os.name != "nt"))
         opts = {"executablePath": java, "jvmArguments": jvm,
                 "gameDirectory": str(game_dir), "launcherName": APP_NAME,
-                "launcherVersion": "1.5", "username": s["name"], "uuid": s["id"],
+                "launcherVersion": APP_VERSION, "username": s["name"], "uuid": s["id"],
                 "token": s["access_token"]}
         size = self.cfg.get("size", "Default")
-        if "x" in size:
+        rw = rh = ""
+        if size == "Custom":
+            rw, rh = str(self.cfg.get("res_w", "")).strip(), str(self.cfg.get("res_h", "")).strip()
+        elif "x" in size:
             rw, rh = size.split("x")
+        if rw.isdigit() and rh.isdigit():
             opts.update(customResolution=True, resolutionWidth=rw, resolutionHeight=rh)
+        srv = (self.cfg.get("server") or "").strip()
+        if srv:
+            host, _, port = srv.partition(":")
+            opts["server"] = host
+            if port.isdigit():
+                opts["port"] = port
         cmd = mll.command.get_minecraft_command(vid, str(ROOT), opts)
+        if self.cfg.get("fullscreen"):
+            cmd.append("--fullscreen")
 
         self.say("Launching...")
         self.after(0, lambda: self.bar.set(1))
@@ -2906,6 +2895,529 @@ class Slate(ctk.CTk):
                 (mods_dir / f"slate-{slug}--{f['filename']}").write_bytes(data)
             except Exception as e:
                 self.say(f"{name} failed: {e}")
+
+    # ---------- settings: sectioned like the other clients
+    SECTIONS = (("LAUNCHER", ("General", "Appearance", "Performance")),
+                ("GAME", ("Java & Memory", "Game Window")),
+                ("INFORMATION", ("About Slate", "Legal & Data")),
+                ("ADVANCED", ("Danger Zone",)))
+    SUBTITLES = {
+        "General": "Startup, the close button and what happens when a game starts.",
+        "Appearance": "Motion and your accent colour.",
+        "Performance": "How the launcher draws and how hard it works.",
+        "Java & Memory": "Memory, the Java runtime and launch arguments.",
+        "Game Window": "How Minecraft opens and which server to join.",
+        "About Slate": "Versions, support tools and logs.",
+        "Legal & Data": "Licenses and exactly what Slate stores.",
+        "Danger Zone": "Actions that reset things. Each one asks first.",
+    }
+
+    def build_settings(self):
+        f = self.new_page()
+        self.heading(f, "Settings")
+        body = ctk.CTkFrame(f, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=28, pady=(0, 18))
+        nav = self.box(body)
+        nav.configure(width=252)
+        nav.pack(side="left", fill="y", padx=(0, 16))
+        nav.pack_propagate(False)
+        self.set_search = ctk.CTkEntry(nav, placeholder_text="Search settings", height=40,
+                                       corner_radius=12, fg_color="#0B0E13", border_color=LINE,
+                                       text_color=TEXT)
+        self.set_search.pack(fill="x", padx=14, pady=(16, 4))
+        self.set_search.bind("<KeyRelease>", self.on_setting_search)
+        self.set_btns, self.set_pages, self.set_text = {}, {}, {}
+        for group, names in self.SECTIONS:
+            ctk.CTkLabel(nav, text=group, font=("Segoe UI Semibold", 10), text_color=MUTED
+                         ).pack(anchor="w", padx=20, pady=(12, 2))
+            for name in names:
+                danger = name == "Danger Zone"
+                b = FxButton(nav, PANEL, "#E5484D" if danger else PANEL2, text=name, anchor="w",
+                             width=224, height=36, font=("Segoe UI Semibold", 12),
+                             tcolor="#F07178" if danger else None,
+                             command=lambda n=name: self.show_setting(n))
+                b.pack(padx=14, pady=2)
+                self.set_btns[name] = b
+        foot = ctk.CTkFrame(nav, fg_color="transparent")
+        foot.pack(side="bottom", fill="x", pady=(0, 14))
+        ctk.CTkLabel(foot, text=f"Slate Client {APP_VERSION}", font=("Segoe UI", 11),
+                     text_color=MUTED).pack(anchor="w", padx=20, pady=(0, 6))
+        FxButton(foot, PANEL2, LINE, text="Changelog", width=224, height=36,
+                 font=("Segoe UI Semibold", 12), command=self.show_changelog).pack(padx=14, pady=2)
+        FxButton(foot, ACCENT, ACCENT_HI, text="Export debug", width=200, height=36,
+                 font=("Segoe UI Semibold", 12), command=self.export_debug).pack(pady=2)
+
+        right = ctk.CTkFrame(body, fg_color="transparent")
+        right.pack(side="left", fill="both", expand=True)
+        self.set_title = ctk.CTkLabel(right, text="", font=(HFONT, 24), text_color=TEXT)
+        self.set_title.pack(anchor="w", padx=6)
+        self.set_sub = ctk.CTkLabel(right, text="", font=("Segoe UI", 12), text_color=MUTED)
+        self.set_sub.pack(anchor="w", padx=7, pady=(0, 4))
+        self.set_scroll = SFrame(right, fg_color="transparent")
+        self.set_scroll.pack(fill="both", expand=True)
+        builders = {"General": self.sec_general, "Appearance": self.sec_appearance,
+                    "Performance": self.sec_performance, "Java & Memory": self.sec_java,
+                    "Game Window": self.sec_window, "About Slate": self.sec_about,
+                    "Legal & Data": self.sec_legal, "Danger Zone": self.sec_danger}
+        for name, build in builders.items():
+            fr = ctk.CTkFrame(self.set_scroll, fg_color="transparent")
+            self.set_pages[name] = fr
+            self.set_text[name] = name.lower()
+            build(fr, name)
+        self.show_setting("General")
+        return f
+
+    def show_setting(self, name):
+        close_popup()
+        for n, fr in self.set_pages.items():
+            fr.pack_forget()
+            self.set_btns[n].configure(selected=(n == name))
+        self.set_pages[name].pack(fill="both", expand=True)
+        self.set_title.configure(text=name)
+        self.set_sub.configure(text=self.SUBTITLES.get(name, ""))
+        try:
+            self.set_scroll._parent_canvas.yview_moveto(0)
+        except Exception:
+            pass
+
+    def on_setting_search(self, e=None):
+        q = self.set_search.get().strip().lower()
+        if len(q) < 2:
+            return
+        for name in self.set_pages:
+            if q in self.set_text.get(name, ""):
+                self.show_setting(name)
+                return
+
+    # --- building blocks
+    def sgroup(self, sec, name, title):
+        ctk.CTkLabel(sec, text=title, font=("Segoe UI Semibold", 10), text_color=MUTED
+                     ).pack(anchor="w", padx=6, pady=(14, 2))
+        ctk.CTkFrame(sec, height=1, fg_color=LINE).pack(fill="x", padx=6, pady=(0, 4))
+        g = ctk.CTkFrame(sec, fg_color="transparent")
+        g.pack(fill="x")
+        g.grid_columnconfigure((0, 1), weight=1, uniform="c")
+        g._row, g._col, g._name = 0, 0, name
+        return g
+
+    def scard(self, g, title, desc="", inline=False, wide=False, danger=False):
+        if wide and g._col != 0:
+            g._row, g._col = g._row + 1, 0
+        card = ctk.CTkFrame(g, fg_color="#150F12" if danger else PANEL, corner_radius=14,
+                            border_width=1, border_color="#3A2226" if danger else LINE)
+        card.grid(row=g._row, column=g._col, columnspan=2 if wide else 1, sticky="nsew", padx=6, pady=6)
+        if wide:
+            g._row, g._col = g._row + 1, 0
+        else:
+            g._col += 1
+            if g._col == 2:
+                g._row, g._col = g._row + 1, 0
+        self.set_text[g._name] += f" {title} {desc}".lower()
+        head = ctk.CTkFrame(card, fg_color="transparent")
+        head.pack(fill="x", padx=16, pady=(14, 14 if inline else 0))
+        left = ctk.CTkFrame(head, fg_color="transparent")
+        left.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(left, text=title, font=(HFONT, 14), anchor="w",
+                     text_color="#F07178" if danger else TEXT).pack(anchor="w")
+        if desc:
+            ctk.CTkLabel(left, text=desc, font=("Segoe UI", 11), text_color=MUTED, anchor="w",
+                         wraplength=560 if wide else 270, justify="left").pack(anchor="w")
+        if inline:
+            ctrl = ctk.CTkFrame(head, fg_color="transparent")
+            ctrl.pack(side="right", padx=(10, 0))
+            return ctrl
+        ctrl = ctk.CTkFrame(card, fg_color="transparent")
+        ctrl.pack(fill="x", padx=16, pady=(10, 16))
+        return ctrl
+
+    def sw(self, ctrl, key, default=False, after=None):
+        var = ctk.BooleanVar(value=bool(self.cfg.get(key, default)))
+
+        def changed():
+            self.setopt(key, var.get())
+            if after:
+                after(var.get())
+        GSwitch(ctrl, text="", variable=var, command=changed).pack()
+        return var
+
+    def sel(self, ctrl, key, values, default, wide=False):
+        s = GSelect(ctrl, values=values, width=570 if wide else 270, height=38,
+                    font=("Segoe UI", 12), command=lambda v: self.setopt(key, v))
+        s.set(self.cfg.get(key, default))
+        s.pack(anchor="w")
+        return s
+
+    def entry(self, ctrl, key, placeholder="", width=270, parent_side=None):
+        e = ctk.CTkEntry(ctrl, width=width, height=38, corner_radius=10, fg_color="#0B0E13",
+                         border_color=LINE, text_color=TEXT, placeholder_text=placeholder)
+        if self.cfg.get(key):
+            e.insert(0, str(self.cfg[key]))
+        e.bind("<KeyRelease>", lambda ev: self.setopt(key, e.get().strip()))
+        if parent_side:
+            e.pack(side=parent_side)
+        else:
+            e.pack(anchor="w")
+        return e
+
+    def setopt(self, key, value):
+        """Every setting saves the moment it changes."""
+        self.cfg[key] = value
+        self.save_cfg()
+        if key in ("fps", "reduce_motion"):
+            self.apply_runtime()
+        elif key == "quality":
+            self.build_scene(False)
+        elif key == "autostart":
+            if not set_autostart(bool(value)):
+                self.toast("Open on startup only works on Windows")
+
+    def apply_runtime(self):
+        self.tick_ms = {"24 FPS": 41, "30 FPS": 33, "60 FPS": 16}.get(self.cfg.get("fps", "30 FPS"), 33)
+        FxButton.REDUCE = bool(self.cfg.get("reduce_motion", False))
+
+    def copy_text(self, text):
+        self.clipboard_clear()
+        self.clipboard_append(str(text))
+        self.toast("Copied")
+
+    # --- sections
+    def sec_general(self, fr, name):
+        g = self.sgroup(fr, name, "STARTUP")
+        c = self.scard(g, "Open on startup", "Start Slate when you sign in to Windows.", inline=True)
+        self.sw(c, "autostart", False)
+        c = self.scard(g, "Close button", "What the window's X button does.")
+        self.sel(c, "close_btn", ["Exit Slate", "Minimize to taskbar"], "Exit Slate")
+        g = self.sgroup(fr, name, "WHILE YOU PLAY")
+        c = self.scard(g, "When a game starts", "What the launcher does after Minecraft opens.", wide=True)
+        self.sel(c, "close", ["Keep launcher open", "Minimize launcher", "Close launcher"],
+                 "Keep launcher open", wide=True)
+        g = self.sgroup(fr, name, "PRIVACY")
+        c = self.scard(g, "Tracking", "Slate has no analytics, no ads and no servers of its own.",
+                       inline=True, wide=True)
+        FxButton(c, PANEL2, LINE, text="What Slate stores", width=160, height=34,
+                 font=("Segoe UI Semibold", 12), command=self.show_data_info).pack()
+
+    def sec_appearance(self, fr, name):
+        g = self.sgroup(fr, name, "MOTION")
+        c = self.scard(g, "Rotating character", "The character turns slowly on Home.", inline=True)
+        self.anim_var = self.sw(c, "anim", True)
+        c = self.scard(g, "Reduce motion", "No page slides or button fades.", inline=True)
+        self.sw(c, "reduce_motion", False)
+        g = self.sgroup(fr, name, "THEME")
+        c = self.scard(g, "Colour theme", "Pick an accent. Restart Slate to apply it.", wide=True)
+        row = ctk.CTkFrame(c, fg_color="transparent")
+        row.pack(anchor="w")
+        self.swatches = []
+        for nm in THEMES:
+            t = ImageTile(row, 92, 98,
+                          lambda hv, nm=nm: draw_swatch(92, 98, nm, nm == self.cfg.get("theme", THEME), hv),
+                          command=lambda nm=nm: self.pick_theme(nm), bg=PANEL)
+            t.pack(side="left", padx=(0, 8))
+            self.swatches.append(t)
+        FxButton(c, ACCENT, ACCENT_HI, text="Restart now", width=150, height=40,
+                 font=(HFONT, 13), command=self.restart_app).pack(anchor="w", pady=(8, 0))
+
+    def pick_theme(self, nm):
+        self.setopt("theme", nm)
+        for t in self.swatches:
+            t.refresh()
+        self.toast("Restart Slate to apply the new colours")
+
+    def sec_performance(self, fr, name):
+        g = self.sgroup(fr, name, "LAUNCHER RENDERING")
+        c = self.scard(g, "Character quality", "Smoother turning uses more CPU.")
+        self.sel(c, "quality", list(QUALITY), "Balanced")
+        c = self.scard(g, "Animation FPS", "How often the Home screen redraws.")
+        self.sel(c, "fps", ["24 FPS", "30 FPS", "60 FPS"], "30 FPS")
+        g = self.sgroup(fr, name, "GAME")
+        c = self.scard(g, "Optimized Java flags", "Tuned garbage collection for smoother frametimes.",
+                       inline=True, wide=True)
+        self.opt_flags = self.sw(c, "flags", True)
+
+    def sec_java(self, fr, name):
+        total = total_ram_mb()
+        self.max_ram = max(4096, (total // 256) * 256)
+        g = self.sgroup(fr, name, "MEMORY")
+        c = self.scard(g, "Memory allocation",
+                       f"Your PC has {total:,} MB. Staying under 75% of it avoids stutter.", wide=True)
+        row = ctk.CTkFrame(c, fg_color="transparent")
+        row.pack(fill="x")
+        self.ram_entry = ctk.CTkEntry(row, width=104, height=38, corner_radius=10, fg_color="#0B0E13",
+                                      border_color=LINE, text_color=TEXT)
+        self.ram_entry.pack(side="left")
+        self.ram = ctk.CTkSlider(row, from_=1024, to=self.max_ram,
+                                 number_of_steps=max(1, (self.max_ram - 1024) // 256),
+                                 progress_color=ACCENT, button_color=ACCENT,
+                                 button_hover_color=ACCENT_HI, command=self.on_ram)
+        self.ram.pack(side="left", fill="x", expand=True, padx=(16, 4))
+        self.ram_warn = ctk.CTkLabel(c, text="", text_color="#F07178", font=("Segoe UI", 11))
+        self.ram_warn.pack(anchor="w", pady=(6, 0))
+        start = int(self.cfg.get("ram_mb") or int(self.cfg.get("ram", 4)) * 1024)
+        self.ram.set(max(1024, min(self.max_ram, start)))
+        self.on_ram(self.ram.get(), save=False)
+        self.ram_entry.bind("<Return>", self.on_ram_entry)
+        self.ram_entry.bind("<FocusOut>", self.on_ram_entry)
+        g = self.sgroup(fr, name, "JAVA RUNTIME")
+        c = self.scard(g, "Use my own Java", "Slate downloads the right Java for you. Turn this on to pick one yourself.",
+                       inline=True, wide=True)
+        self.sw(c, "java_custom", False)
+        c = self.scard(g, "Java path", "Path to java.exe or javaw.exe", wide=True)
+        row = ctk.CTkFrame(c, fg_color="transparent")
+        row.pack(anchor="w")
+        self.java_entry = self.entry(row, "java_path", "C:\\Program Files\\Java\\bin\\javaw.exe",
+                                     width=450, parent_side="left")
+        FxButton(row, ACCENT_DK, ACCENT, text="Browse", width=100, height=38,
+                 font=("Segoe UI Semibold", 12), command=self.browse_java).pack(side="left", padx=(10, 0))
+        g = self.sgroup(fr, name, "LAUNCH COMMANDS")
+        c = self.scard(g, "Extra JVM arguments", "Advanced. Added after Slate's own flags.", wide=True)
+        self.entry(c, "jvm_args", "-Dexample=1", width=570)
+
+    def on_ram(self, v, save=True):
+        mb = max(1024, min(self.max_ram, int(round(float(v) / 256.0) * 256)))
+        self.ram_entry.delete(0, "end")
+        self.ram_entry.insert(0, str(mb))
+        over = mb > 0.75 * total_ram_mb()
+        self.ram_warn.configure(text="That is over 75% of your RAM and can cause stutters." if over else "")
+        if save:
+            self.setopt("ram_mb", mb)
+
+    def on_ram_entry(self, e=None):
+        try:
+            mb = int(self.ram_entry.get().strip())
+        except ValueError:
+            mb = int(self.cfg.get("ram_mb") or 4096)
+        mb = max(1024, min(self.max_ram, mb))
+        self.ram.set(mb)
+        self.on_ram(mb)
+
+    def browse_java(self):
+        p = filedialog.askopenfilename(title="Choose java.exe or javaw.exe",
+                                       filetypes=[("Java", "java.exe javaw.exe java"), ("All files", "*.*")])
+        if p:
+            self.java_entry.delete(0, "end")
+            self.java_entry.insert(0, p)
+            self.setopt("java_path", p)
+
+    def sec_window(self, fr, name):
+        g = self.sgroup(fr, name, "GAME WINDOW")
+        c = self.scard(g, "Fullscreen", "Open Minecraft in fullscreen.", inline=True)
+        self.sw(c, "fullscreen", False)
+        c = self.scard(g, "Resolution", "Window size when it isn't fullscreen.")
+        self.sel(c, "size", ["Default", "1280x720", "1600x900", "1920x1080", "Custom"], "Default")
+        row = ctk.CTkFrame(c, fg_color="transparent")
+        row.pack(anchor="w", pady=(8, 0))
+        for key, ph in (("res_w", "Width"), ("res_h", "Height")):
+            self.entry(row, key, ph, width=110, parent_side="left")
+            if key == "res_w":
+                ctk.CTkLabel(row, text="x", text_color=MUTED).pack(side="left", padx=8)
+        g = self.sgroup(fr, name, "CONNECTING")
+        c = self.scard(g, "Join a server on launch", "Optional. Example: play.example.com or play.example.com:25565",
+                       wide=True)
+        self.entry(c, "server", "server address", width=570)
+
+    def sec_about(self, fr, name):
+        import platform
+        g = self.sgroup(fr, name, "VERSION")
+        for title, value in (("Slate Client", APP_VERSION), ("Operating system", platform.platform()),
+                             ("Data folder", str(ROOT))):
+            c = self.scard(g, title, "", inline=True, wide=True)
+            ctk.CTkLabel(c, text=str(value)[:58], text_color=MUTED, font=("Segoe UI", 12)
+                         ).pack(side="left", padx=(0, 10))
+            FxButton(c, PANEL2, LINE, text="Copy", width=70, height=30, font=("Segoe UI", 11),
+                     command=lambda v=value: self.copy_text(v)).pack(side="left")
+        g = self.sgroup(fr, name, "SUPPORT")
+        c = self.scard(g, "Changelog", "What changed in each version.", inline=True)
+        FxButton(c, PANEL2, LINE, text="Open", width=84, height=32, font=("Segoe UI Semibold", 12),
+                 command=self.show_changelog).pack()
+        c = self.scard(g, "Export debug", "A report for bug reports. Tokens and your name are removed.",
+                       inline=True)
+        FxButton(c, PANEL2, LINE, text="Export", width=84, height=32, font=("Segoe UI Semibold", 12),
+                 command=self.export_debug).pack()
+        c = self.scard(g, "Contact support", "Open the project page or the Discord.", inline=True)
+        FxButton(c, ACCENT_DK, ACCENT, text="Get help", width=96, height=32,
+                 font=("Segoe UI Semibold", 12), command=self.get_help).pack()
+        c = self.scard(g, "Log files", "Game and launcher logs.", inline=True)
+        FxButton(c, PANEL2, LINE, text="Game", width=64, height=32, font=("Segoe UI", 11),
+                 command=lambda: open_path(GAME_LOG) if GAME_LOG.exists() else self.toast("No game log yet")
+                 ).pack(side="left", padx=(0, 6))
+        FxButton(c, PANEL2, LINE, text="Launcher", width=84, height=32, font=("Segoe UI", 11),
+                 command=lambda: open_path(APP_LOG) if APP_LOG.exists() else self.toast("No launcher log yet")
+                 ).pack(side="left")
+
+    def sec_legal(self, fr, name):
+        g = self.sgroup(fr, name, "DISCLOSURES")
+        c = self.scard(g, "Licenses", "Open-source software Slate is built on.", inline=True)
+        FxButton(c, PANEL2, LINE, text="Open", width=84, height=32, font=("Segoe UI Semibold", 12),
+                 command=self.show_licenses).pack()
+        c = self.scard(g, "What Slate stores", "Files and network connections.", inline=True)
+        FxButton(c, PANEL2, LINE, text="Open", width=84, height=32, font=("Segoe UI Semibold", 12),
+                 command=self.show_data_info).pack()
+        g = self.sgroup(fr, name, "NOTICE")
+        c = self.scard(g, "Not an official product",
+                       "Slate Client is not an official Minecraft product and is not approved by or "
+                       "associated with Mojang or Microsoft. Minecraft is a trademark of Mojang AB.",
+                       wide=True)
+        c.pack_forget()
+
+    def sec_danger(self, fr, name):
+        g = self.sgroup(fr, name, "DATA")
+        c = self.scard(g, "Launcher data folder", str(ROOT), inline=True, wide=True, danger=True)
+        FxButton(c, PANEL2, LINE, text="Open", width=84, height=32, font=("Segoe UI Semibold", 12),
+                 command=lambda: open_path(ROOT)).pack()
+        g = self.sgroup(fr, name, "RESET")
+        items = (("Clear cache", "Artwork, news and skin previews download again.", "Clear", self.clear_cache),
+                 ("Reset core mods", "Removes the mods Slate installed. They return on the next launch.",
+                  "Reset", self.reset_core_mods),
+                 ("Sign out of all accounts", "Removes every saved login from this PC.", "Sign out",
+                  self.sign_out_all),
+                 ("Reset all settings", "Back to defaults. Slate restarts.", "Reset", self.reset_settings))
+        for title, desc, label, fn in items:
+            c = self.scard(g, title, desc, inline=True, danger=True)
+            FxButton(c, None, None, style="danger", text=label, width=96, height=32,
+                     font=("Segoe UI Semibold", 12), command=fn).pack()
+
+    # --- actions
+    def clear_cache(self):
+        if not self.confirm("Clear cache", "Artwork, news and skin previews will be downloaded again.", "Clear"):
+            return
+        for d in (ROOT / "cache", SKIN_DIR / "cache"):
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(parents=True, exist_ok=True)
+        try:
+            (ROOT / "news.json").unlink()
+        except Exception:
+            pass
+        self.toast("Cache cleared")
+
+    def reset_core_mods(self):
+        if not self.confirm("Reset core mods", "Mods Slate installed are removed. Your worlds and "
+                            "mods you added yourself are not touched.", "Reset"):
+            return
+        n = 0
+        for p in (ROOT / "instances").glob("*/mods/slate-*.jar"):
+            try:
+                p.unlink()
+                n += 1
+            except Exception:
+                pass
+        self.toast(f"Removed {n} mod file{'s' if n != 1 else ''}")
+
+    def sign_out_all(self):
+        if not self.confirm("Sign out everywhere", "Every saved Microsoft login is removed from this PC. "
+                            "You'll sign in again next time you launch.", "Sign out"):
+            return
+        self.accts = {"active": None, "accounts": {}}
+        self.save_accts()
+        try:
+            SESSION.unlink()
+        except Exception:
+            pass
+        self.refresh_acct_ui()
+        self.toast("Signed out of all accounts")
+
+    def reset_settings(self):
+        if not self.confirm("Reset all settings", "Every setting goes back to its default and Slate "
+                            "restarts. Accounts and game files stay.", "Reset"):
+            return
+        try:
+            CFG.unlink()
+        except Exception:
+            pass
+        self.cfg = {}
+        self.restart_app()
+
+    def restart_app(self):
+        try:
+            self.sync_cfg()
+        except Exception:
+            pass
+        try:
+            args = [sys.executable] if getattr(sys, "frozen", False) \
+                else [sys.executable, os.path.abspath(sys.argv[0])]
+            subprocess.Popen(args, env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
+        except Exception as e:
+            self.notify("error", f"Could not restart: {e}")
+            return
+        self.destroy()
+
+    def get_help(self):
+        webbrowser.open(DISCORD_URL or "https://github.com/AtrAalixz/slate-client/issues")
+
+    def show_changelog(self):
+        self.dialog("Changelog", (
+            f"{APP_VERSION}  Settings overhaul: sections, search, memory in MB, custom Java, fullscreen, "
+            "server join, debug export.\n\n"
+            "1.5  New look: custom buttons, dropdowns, dialogs, news and version tiles.\n\n"
+            "1.4  3D rotating skins, skin gallery, multiple accounts.\n\n"
+            "1.3  Mod, resource pack and shader browser with trending and installed views."),
+            [("Close", True, "primary")])
+
+    def show_licenses(self):
+        self.dialog("Licenses", (
+            "Slate is built with these open-source projects. See each project for its exact terms.\n\n"
+            "CustomTkinter (MIT)\nPillow (HPND)\nRequests (Apache-2.0)\nminecraft-launcher-lib (BSD)\n"
+            "Fabric loader and Fabric API (Apache-2.0 / MIT)\n\n"
+            "Mods, resource packs and shaders come from Modrinth and keep their own licenses."),
+            [("Close", True, "primary")])
+
+    def show_data_info(self):
+        self.dialog("What Slate stores", (
+            f"On this PC only, in {ROOT}:\n"
+            "sign-in tokens for your accounts, your settings, skins, cached artwork and the game files.\n\n"
+            "Slate connects to Microsoft, Xbox and Minecraft services to sign you in, to Modrinth for "
+            "mods, to Mojang's launcher feed for news and versions, to Fabric for the mod loader, and to "
+            "minotar for skin previews.\n\n"
+            "There is no analytics, no advertising and no server run by Slate."),
+            [("Close", True, "primary")])
+
+    def export_debug(self):
+        import platform
+        import re
+        path = filedialog.asksaveasfilename(
+            title="Save debug report", defaultextension=".txt",
+            initialfile=f"slate-debug-{time.strftime('%Y%m%d-%H%M')}.txt",
+            filetypes=[("Text file", "*.txt")])
+        if not path:
+            return
+
+        def tail(p, n=150):
+            try:
+                return "\n".join(Path(p).read_text(errors="replace").splitlines()[-n:])
+            except Exception:
+                return "(none)"
+        cfg = {k: v for k, v in self.cfg.items() if k not in ("custom_skins", "skin")}
+        text = (f"Slate Client {APP_VERSION}\nOS: {platform.platform()}\nPython: {platform.python_version()}\n"
+                f"RAM: {total_ram_mb()} MB\n\nSettings:\n{json.dumps(cfg, indent=2)}\n\n"
+                f"--- launcher.log ---\n{tail(APP_LOG)}\n\n--- game.log ---\n{tail(GAME_LOG)}\n")
+        text = re.sub(r"(--(?:accessToken|uuid|username|xuid|clientId)\s+)\S+", r"\1[hidden]", text)
+        text = re.sub(r"eyJ[A-Za-z0-9_\-\.]{20,}", "[token hidden]", text)
+        text = text.replace(str(Path.home()), "~")
+        try:
+            Path(path).write_text(text, encoding="utf-8")
+            self.toast("Debug report saved")
+        except Exception as e:
+            self.notify("error", f"Could not save the report:\n{e}")
+
+    def quit_app(self):
+        try:
+            self.sync_cfg()
+        except Exception:
+            pass
+        self.destroy()
+
+    def on_close(self):
+        if self.cfg.get("close_btn") == "Minimize to taskbar":
+            self.iconify()
+            return
+        self.quit_app()
+
+    def sync_cfg(self):
+        self.cfg.update({"skin": self.skin_sel, "custom_skins": self.custom_skins,
+                         "mods": {k: v.get() for k, v in self.mod_vars.items()}})
+        if self.version.get() != "loading...":
+            self.cfg["version"] = self.version.get()
+        self.save_cfg()
+
 
 
 if __name__ == "__main__":
