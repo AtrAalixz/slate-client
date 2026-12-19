@@ -16,6 +16,7 @@ import time
 import tkinter as tk
 import traceback
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -715,7 +716,7 @@ def draw_button(text, w, h, style="primary", hover=0.0, pressed=False, disabled=
         g = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         ImageDraw.Draw(g).rounded_rectangle((ox, oy + 2 * S, ox + bw - 1, oy + bh - 1 + 2 * S),
                                             radius=r, fill=hex2rgb(c1) + (int(70 + 90 * hover),))
-        out.alpha_composite(g.filter(ImageFilter.GaussianBlur(max(2, pad * S * 0.5))))
+        out.alpha_composite(g.filter(ImageFilter.GaussianBlur(max(2, pad * S / 3.4))))
 
     body = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     border = None
@@ -1007,6 +1008,15 @@ def draw_import_tile(w, h, hover=False):
 QUALITY = {"Performance": (36, 2), "Balanced": (72, 2), "Quality": (96, 3)}
 
 
+def mod_id(path):
+    """The Fabric mod id inside a .jar (None if it isn't a Fabric mod)."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return json.loads(z.read("fabric.mod.json").decode("utf-8", "replace")).get("id")
+    except Exception:
+        return None
+
+
 def total_ram_mb():
     """Installed RAM in MB (falls back to 16 GB if it can't be read)."""
     try:
@@ -1106,6 +1116,27 @@ def SFrame(master, **kw):
         return ctk.CTkScrollableFrame(master, **kw)
 
 
+_BD = [0]
+
+
+class CvText:
+    """Text drawn straight onto the hero canvas, so it has no box behind it."""
+
+    def __init__(self, cv, text, font, fill, anchor="nw", width=None, justify="left"):
+        self.cv = cv
+        opts = dict(text=text, font=font, fill=fill, anchor=anchor, justify=justify)
+        if width:
+            opts["width"] = width
+        self.id = cv.create_text(0, 0, **opts)
+
+    def configure(self, **kw):
+        if "text" in kw:
+            self.cv.itemconfigure(self.id, text=kw["text"])
+
+    def move(self, x, y):
+        self.cv.coords(self.id, x, y)
+
+
 class FxButton(tk.Canvas):
     """Custom-drawn button: gradient + glow, glass, accent, chip or nav. The colour arguments
     are only used to pick a style, so existing call sites keep working."""
@@ -1115,13 +1146,15 @@ class FxButton(tk.Canvas):
     def __init__(self, master, base=None, hover=None, text="", width=120, height=36,
                  corner_radius=None, command=None, state="normal", font=None, style=None,
                  bg=None, bg_color=None, anchor="center", border_color=None, icon=None,
-                 chevron=False, tcolor=None, **kw):
+                 chevron=False, tcolor=None, pad=None, **kw):
         self.tcolor = tcolor
+        self._backdrop, self._bd_token = None, 0
         self.style = style or ("primary" if base == ACCENT else "accent" if base == ACCENT_DK
                                else "custom" if base == "#4752C4" else "glass")
         self.custom = (base, hover) if self.style == "custom" else None
         self.tint = hover if (hover and hover not in _NEUTRAL and hover != ACCENT) else None
-        self.pad = 12 if self.style in ("primary", "custom", "danger") else (8 if self.style == "nav" else 0)
+        default_pad = 12 if self.style in ("primary", "custom", "danger") else (8 if self.style == "nav" else 0)
+        self.pad = default_pad if pad is None else pad
         self.w, self.h = int(width), int(height)
         self.text, self.state, self.command = text, state, command
         size = font[1] if isinstance(font, (tuple, list)) and len(font) > 1 else 13
@@ -1149,18 +1182,29 @@ class FxButton(tk.Canvas):
         t = round(self._t * 4) / 4
         key = (self.text, self.style, self.w, self.h, t, self._pressed, disabled, prog, shine,
                self._selected, self.align, self.chevron, self.fs, self.tint,
-               id(self.icon) if self.icon is not None else 0, self.radius, self.custom, ACCENT, self.tcolor)
+               id(self.icon) if self.icon is not None else 0, self.radius, self.custom, ACCENT, self.tcolor,
+               self._bd_token)
         ph = FxButton._cache.get(key)
         if ph is None:
             img = draw_button(self.text, self.w, self.h, self.style, t, self._pressed, disabled,
                               self.pad, prog, shine, self.radius, self.fs, self.align, self.chevron,
                               self.icon, self.tint, self._selected, self.custom, self.tcolor)
+            if self._backdrop is not None and self._backdrop.size == img.size:
+                base = self._backdrop.copy()
+                base.alpha_composite(img)
+                img = base.convert("RGB")
             ph = ImageTk.PhotoImage(img)
             if len(FxButton._cache) > 900:
                 FxButton._cache.clear()
             FxButton._cache[key] = ph
         self._ph = ph
         self.itemconfigure(self._item, image=ph)
+
+    def set_backdrop(self, img):
+        """Bake the picture that sits behind this button into it (seamless soft edges)."""
+        _BD[0] += 1
+        self._backdrop, self._bd_token = img, _BD[0]
+        self._render()
 
     def configure(self, cnf=None, **kw):
         changed = False
@@ -1784,9 +1828,7 @@ class Slate(ctk.CTk):
         self.cv.bind("<B1-Motion>", self.drag_move)
         self.cv.bind("<ButtonRelease-1>", self.drag_end)
 
-        self.greet = ctk.CTkLabel(self.cv, text="Welcome", text_color=TEXT, font=(HFONT, 22),
-                                  fg_color=TOP_BG, anchor="w")
-        self.greet.place(x=28, y=22)
+        self.greet = CvText(self.cv, "Welcome", ("Segoe UI Semibold", 19), TEXT, "nw")
         self.chips = []
         widths = (86, 78, 96)
         for i, wd in enumerate(widths):
@@ -1797,20 +1839,18 @@ class Slate(ctk.CTk):
         self.acct_menu = GSelect(self.cv, values=["Sign in with Microsoft"], width=230, height=40,
                                  font=(HFONT, 13), bg=TOP_BG, command=self.on_acct_pick)
         self.acct_menu.place(relx=1.0, x=-22, y=18, anchor="ne")
-        self.hint = ctk.CTkLabel(self.cv, text="Drag the character to rotate", text_color=MUTED,
-                                 font=("Segoe UI", 11), fg_color=BOT_BG)
-        self.hint.place(x=28, rely=1.0, y=-22, anchor="sw")
+        self.hint = CvText(self.cv, "Drag the character to rotate", ("Segoe UI", 10), MUTED, "sw")
 
         self.launch_btn = FxButton(self.cv, ACCENT, ACCENT_HI, text="LAUNCH", width=270, height=58,
-                                   font=(HFONT, 19), bg=BOT_BG, command=self.play)
-        self.launch_btn.place(relx=0.5, x=-72, rely=1.0, y=-46, anchor="s")
+                                   pad=22, font=(HFONT, 19), bg=BOT_BG, command=self.play)
+        self.launch_btn.place(relx=0.5, x=-72, rely=1.0, y=-36, anchor="s")
         self.version = GSelect(self.cv, values=["loading..."], width=140, height=58,
                                font=(HFONT, 15), bg=BOT_BG, command=self.on_version)
         self.version.place(relx=0.5, x=149, rely=1.0, y=-58, anchor="s")
-        self.status = ctk.CTkLabel(self.cv, text="Fabric  +  performance mods", text_color=MUTED,
-                                   font=("Segoe UI", 11), wraplength=520, fg_color=BOT_BG)
-        self.status.place(relx=0.5, rely=1.0, y=-20, anchor="s")
+        self.status = CvText(self.cv, "Fabric  +  performance mods", ("Segoe UI", 10), MUTED, "s",
+                             width=520, justify="center")
         self.bar = ProgressProxy(self.launch_btn)
+        self.hero_widgets = [*self.chips, self.acct_menu, self.launch_btn, self.version]
 
         right = ctk.CTkFrame(f, fg_color="transparent", width=360)
         right.grid(row=0, column=1, padx=(0, 18), pady=18, sticky="ns")
@@ -1844,24 +1884,25 @@ class Slate(ctk.CTk):
         return f
 
     def after_scene(self):
-        """Match the colours behind the floating hero widgets to the picture beneath them."""
+        """Bake the scene behind every floating hero widget so their soft edges blend in."""
         if self.bg_pil is None:
             return
-        w, h = self.bg_pil.size
+        try:
+            self.update_idletasks()
+        except Exception:
+            pass
+        for wdg in self.hero_widgets:
+            try:
+                x, y, w_, h_ = wdg.winfo_x(), wdg.winfo_y(), wdg.winfo_width(), wdg.winfo_height()
+                if w_ > 4 and h_ > 4:
+                    wdg.set_backdrop(self.bg_pil.crop((x, y, x + w_, y + h_)).convert("RGBA"))
+            except Exception:
+                pass
 
-        def col(x, y):
-            r, g, b = self.bg_pil.getpixel((max(0, min(w - 1, int(x))), max(0, min(h - 1, int(y)))))[:3]
-            return "#%02x%02x%02x" % (r, g, b)
-        top = col(w * 0.12, 70)
-        for c in self.chips:
-            c.configure(bg=top)
-        self.greet.configure(fg_color=col(110, 36))
-        self.acct_menu.configure(bg=col(w - 130, 38))
-        bot = col(w / 2, h - 90)
-        self.launch_btn.configure(bg=bot)
-        self.version.configure(bg=col(w / 2 + 149, h - 90))
-        self.status.configure(fg_color=col(w / 2, h - 22))
-        self.hint.configure(fg_color=col(110, h - 22))
+    def layout_hero(self, w, h):
+        self.greet.move(28, 22)
+        self.hint.move(28, h - 22)
+        self.status.move(w / 2, h - 18)
 
     def on_version(self, v):
         self.update_chips()
@@ -2043,6 +2084,8 @@ class Slate(ctk.CTk):
 
     def on_cv_resize(self, e):
         w, h = e.width, e.height
+        if w >= 200 and h >= 200:
+            self.layout_hero(w, h)
         if w < 400 or h < 400 or (w, h) == (self.cv_w, self.cv_h):
             return
         self.cv_w, self.cv_h = w, h
@@ -2437,6 +2480,8 @@ class Slate(ctk.CTk):
             unselected_hover_color=PANEL2, text_color=TEXT, command=self.on_kind)
         self.kind.set("Mods")
         self.kind.pack(side="left")
+        FxButton(top, ACCENT, ACCENT_HI, text="Add files", width=116, height=32, pad=8,
+                 font=("Segoe UI Semibold", 12), command=self.add_from_files).pack(side="right", padx=(10, 0))
         FxButton(top, ACCENT_DK, ACCENT, text="Search", width=90, height=30, corner_radius=8,
                  text_color=TEXT, command=lambda: self.search(True)).pack(side="right")
         self.q = ctk.CTkEntry(top, placeholder_text="Search...", width=250, height=30,
@@ -2462,6 +2507,8 @@ class Slate(ctk.CTk):
                       progress_color=ACCENT, text_color=MUTED, font=("Segoe UI", 11),
                       command=lambda: self.search(True)).pack(side="left", padx=10)
 
+        ctk.CTkLabel(r2, text="Add your own .jar mods and .zip packs with Add files. Only add files you trust.",
+                     text_color=MUTED, font=("Segoe UI", 11)).pack(side="right")
         self.trend_hdr = ctk.CTkLabel(f, text="Trending", font=(HFONT, 15), text_color=TEXT)
         self.trend = SFrame(f, orientation="horizontal", height=178,
                                             fg_color="transparent")
@@ -3417,6 +3464,95 @@ class Slate(ctk.CTk):
         if self.version.get() != "loading...":
             self.cfg["version"] = self.version.get()
         self.save_cfg()
+
+
+    # ---------- add your own files
+    def classify_file(self, p):
+        """Work out what a file is: mod, resourcepack, shader (or None to skip it)."""
+        ext = p.suffix.lower()
+        self._why = "not supported"
+        try:
+            if ext == ".jar":
+                if mod_id(p) is None:
+                    ok = self.confirm("Not a Fabric mod?", f"{p.name} doesn't look like a Fabric mod "
+                                      "(it may be for Forge or NeoForge). It could stop the game from "
+                                      "starting. Add it anyway?", "Add anyway")
+                    self._why = "you chose not to add it (it isn't a Fabric mod)"
+                    return "mod" if ok else None
+                return "mod"
+            if ext == ".zip":
+                with zipfile.ZipFile(p) as z:
+                    names = z.namelist()
+                if any("/shaders/" in "/" + n for n in names):
+                    return "shader"
+                if "pack.mcmeta" in names:
+                    return "resourcepack"
+                self._why = "cancelled"
+                return self.dialog("What is this file?", f"{p.name}\n\nSlate can't tell whether this is "
+                                   "a resource pack or a shader pack.",
+                                   [("Cancel", None, "glass"), ("Shader pack", "shader", "glass"),
+                                    ("Resource pack", "resourcepack", "primary")])
+        except zipfile.BadZipFile:
+            self._why = "the file is damaged or isn't a real zip"
+            return None
+        self._why = "only .jar mods and .zip packs are supported"
+        return None
+
+    def add_from_files(self):
+        mc = self.version.get()
+        if mc == "loading...":
+            self.toast("Versions are still loading")
+            return
+        paths = filedialog.askopenfilenames(
+            title="Add mods, resource packs or shaders",
+            filetypes=[("Mods, resource packs and shaders", "*.jar *.zip"), ("Mods (.jar)", "*.jar"),
+                       ("Packs (.zip)", "*.zip")])
+        if not paths:
+            return
+        base = ROOT / "instances" / f"slate-{mc}"
+        added, skipped = [], []
+        for raw in paths:
+            src = Path(raw)
+            kind = self.classify_file(src)
+            if kind is None:
+                skipped.append(f"{src.name} ({self._why})")
+                continue
+            dest_dir = base / FOLDERS[kind]
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            if kind == "mod":
+                new_id, skip = mod_id(src), False
+                for old in dest_dir.glob("*.jar"):
+                    if new_id and mod_id(old) == new_id:
+                        if old.name.startswith("slate-"):
+                            skipped.append(f"{src.name} (Slate's core mods already provide it)")
+                            skip = True
+                        elif self.confirm("Replace mod?", f"{old.name} is already installed. Replace it "
+                                          f"with {src.name}?", "Replace"):
+                            old.unlink()
+                        else:
+                            skip = True
+                        break
+                if skip:
+                    continue
+            dest, n = dest_dir / src.name, 1
+            while dest.exists():
+                dest = dest_dir / f"{src.stem} ({n}){src.suffix}"
+                n += 1
+            try:
+                shutil.copy2(src, dest)
+                added.append(kind)
+            except Exception as e:
+                skipped.append(f"{src.name} ({e})")
+        if added:
+            names = {"mod": "mod", "resourcepack": "resource pack", "shader": "shader"}
+            what = ", ".join(sorted({names[k] for k in added}))
+            self.toast(f"Added {len(added)} file{'s' if len(added) != 1 else ''} ({what}) to Minecraft {mc}")
+            if "shader" in added:
+                self.need_iris()
+            if self.kind.get() == "Installed":
+                self.render_installed()
+        if skipped:
+            self.notify("error", "Some files were not added:\n\n" + "\n".join(skipped))
 
 
 
