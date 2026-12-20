@@ -15,6 +15,7 @@ import threading
 import time
 import tkinter as tk
 import traceback
+import uuid
 import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -210,6 +211,9 @@ def make_icon(name, color, size=26):
     elif name == "skins":
         d.line([(34, 12), (14, 26), (24, 44), (34, 38), (34, 84), (62, 84), (62, 38), (72, 44),
                 (82, 26), (62, 12), (54, 22), (42, 22), (34, 12)], fill=c, width=w, joint="curve")
+    elif name == "profiles":
+        d.rounded_rectangle((12, 34, 66, 84), radius=9, outline=c, width=w)
+        d.rounded_rectangle((30, 14, 84, 64), radius=9, outline=c, width=w)
     elif name == "full":
         for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
             px, py = (14 if sx > 0 else 82), (14 if sy > 0 else 82)
@@ -986,7 +990,7 @@ def draw_skin_tile(w, h, body, label, selected, hover=False):
 
 
 
-def draw_import_tile(w, h, hover=False):
+def draw_import_tile(w, h, hover=False, label="Import .png"):
     S = 2
     W, H = w * S, h * S
     card = hgrad(W, H, "#10151D", "#0D1219")
@@ -995,7 +999,7 @@ def draw_import_tile(w, h, hover=False):
     cx, cy = W // 2, H // 2 - 14 * S
     d.line([(cx - 14 * S, cy), (cx + 14 * S, cy)], fill=c, width=3 * S)
     d.line([(cx, cy - 14 * S), (cx, cy + 14 * S)], fill=c, width=3 * S)
-    d.text((W / 2, cy + 40 * S), "Import .png", font=ui_font(int(13 * S * 1.2), "semibold"),
+    d.text((W / 2, cy + 40 * S), label, font=ui_font(int(13 * S * 1.2), "semibold"),
            fill=(190, 200, 212, 255), anchor="mm")
     card.putalpha(ImageChops.multiply(card.getchannel("A"), rr(W, H, 16 * S)))
     bd = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -1082,6 +1086,35 @@ def draw_swatch(w, h, name, selected, hover=False):
     d.text((W / 2, H - 20 * S), name, font=ui_font(int(11.5 * S * 1.2), "semibold"),
            fill=(255, 255, 255, 255) if selected else (176, 188, 202, 255), anchor="mm")
     card.putalpha(ImageChops.multiply(card.getchannel("A"), rr(W, H, 16 * S)))
+    return card.resize((w, h), Image.LANCZOS)
+
+
+PROFILE_PALETTES = [("#2BA6F5", "#6C63FF"), ("#2FCB86", "#2BA6F5"), ("#F5A524", "#F2557A"),
+                    ("#8B7BFF", "#E05CFF"), ("#F2557A", "#8B7BFF"), ("#22D3EE", "#2FCB86")]
+
+
+def draw_profile_banner(w, h, name, active):
+    """Coloured header for a profile card: a gradient picked from the name, with its initial."""
+    S = 2
+    W, H = w * S, h * S
+    a, b = PROFILE_PALETTES[sum(map(ord, name)) % len(PROFILE_PALETTES)]
+    card = hgrad(W, H, a, b)
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse((W * .55, -H * .6, W * 1.3, H * .9), fill=(255, 255, 255, 70))
+    card.alpha_composite(glow.filter(ImageFilter.GaussianBlur(26)))
+    fade = Image.new("RGBA", (W, H), (6, 8, 12, 255))
+    fade.putalpha(valpha(W, H, 0, 120))
+    card.alpha_composite(fade)
+    d = ImageDraw.Draw(card)
+    d.text((22 * S, H // 2), (name[:1] or "?").upper(), font=ui_font(int(46 * S), "bold"),
+           fill=(255, 255, 255, 235), anchor="lm")
+    if active:
+        pf = ui_font(int(10 * S * 1.3), "bold")
+        pw = int(d.textlength("ACTIVE", font=pf)) + 22 * S
+        px, py = W - pw - 12 * S, 12 * S
+        d.rounded_rectangle((px, py, px + pw, py + 24 * S), radius=12 * S, fill=(8, 10, 14, 200))
+        d.text((px + pw // 2, py + 12 * S), "ACTIVE", font=pf, fill=(255, 255, 255, 255), anchor="mm")
+    card.putalpha(ImageChops.multiply(card.getchannel("A"), rr(W, H, 14 * S)))
     return card.resize((w, h), Image.LANCZOS)
 
 
@@ -1588,6 +1621,8 @@ class Slate(ctk.CTk):
             pass
         self.cfg = load_cfg()
         self.accts = load_accts()
+        self._switching = False
+        self.init_profiles()
         self.busy = False
         self.login_lock = threading.Lock()
         self.fullscreen = False
@@ -1611,7 +1646,8 @@ class Slate(ctk.CTk):
         self.build_sidebar()
         self.main = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
         self.main.pack(side="right", fill="both", expand=True)
-        self.pages = {"home": self.build_home(), "versions": self.build_versions(),
+        self.pages = {"home": self.build_home(), "profiles": self.build_profiles(),
+                      "versions": self.build_versions(),
                       "skins": self.build_skins(), "mods": self.build_mods(),
                       "browse": self.build_browse(), "settings": self.build_settings()}
         self.show("home", animate=False)
@@ -1655,9 +1691,9 @@ class Slate(ctk.CTk):
         logo = ctk.CTkImage(Image.open(res("assets/logo.png")), size=(40, 40))
         ctk.CTkLabel(dock, image=logo, text="").pack(pady=(20, 14))
         self.icons = {n: (make_icon(n, MUTED, 78), make_icon(n, "#FFFFFF", 78))
-                      for n in ("home", "versions", "skins", "mods", "browse", "settings", "full")}
+                      for n in ("home", "profiles", "versions", "skins", "mods", "browse", "settings", "full")}
         self.nav = {}
-        for key in ("home", "versions", "skins", "mods", "browse"):
+        for key in ("home", "profiles", "versions", "skins", "mods", "browse"):
             b = NavButton(dock, self.icons[key], lambda k=key: self.show(k), bg=PANEL)
             b.pack(pady=1)
             self.nav[key] = b
@@ -1685,6 +1721,8 @@ class Slate(ctk.CTk):
             self.search(True)
         elif key == "versions":
             self.render_versions()
+        elif key == "profiles":
+            self.render_profiles()
         elif key == "skins":
             self.render_skin_tiles()
 
@@ -1843,14 +1881,17 @@ class Slate(ctk.CTk):
 
         self.launch_btn = FxButton(self.cv, ACCENT, ACCENT_HI, text="LAUNCH", width=270, height=58,
                                    pad=22, font=(HFONT, 19), bg=BOT_BG, command=self.play)
-        self.launch_btn.place(relx=0.5, x=-72, rely=1.0, y=-36, anchor="s")
+        self.launch_btn.place(relx=0.5, x=-99, rely=1.0, y=-36, anchor="s")
+        # the Minecraft version now belongs to the active profile; this select only holds it
         self.version = GSelect(self.cv, values=["loading..."], width=140, height=58,
                                font=(HFONT, 15), bg=BOT_BG, command=self.on_version)
-        self.version.place(relx=0.5, x=149, rely=1.0, y=-58, anchor="s")
+        self.profile_menu = GSelect(self.cv, values=["Main"], width=190, height=58,
+                                    font=(HFONT, 14), bg=BOT_BG, command=self.on_profile_pick)
+        self.profile_menu.place(relx=0.5, x=147, rely=1.0, y=-58, anchor="s")
         self.status = CvText(self.cv, "Fabric  +  performance mods", ("Segoe UI", 10), MUTED, "s",
                              width=520, justify="center")
         self.bar = ProgressProxy(self.launch_btn)
-        self.hero_widgets = [*self.chips, self.acct_menu, self.launch_btn, self.version]
+        self.hero_widgets = [*self.chips, self.acct_menu, self.launch_btn, self.profile_menu]
 
         right = ctk.CTkFrame(f, fg_color="transparent", width=360)
         right.grid(row=0, column=1, padx=(0, 18), pady=18, sticky="ns")
@@ -1862,10 +1903,10 @@ class Slate(ctk.CTk):
                  command=lambda: self.show("mods")).grid(row=0, column=0, sticky="w")
         FxButton(qa, PANEL, PANEL2, text="Game folder", width=168, height=40, font=("Segoe UI Semibold", 12),
                  command=lambda: open_path(ROOT)).grid(row=0, column=1, sticky="e")
-        if DISCORD_URL:
-            FxButton(right, "#4752C4", "#5865F2", text="Join our Discord", width=300, height=42,
-                     font=(HFONT, 13), command=lambda: webbrowser.open(DISCORD_URL)
-                     ).pack(side="bottom", pady=(6, 0))
+        self.qa = qa
+        self.discord_btn = FxButton(right, "#4752C4", "#5865F2", text="Join our Discord", width=300,
+                                    height=42, font=(HFONT, 13), command=self.open_discord)
+        self.refresh_discord()
         self.signin_card = self.box(right)
         self.signin_card.pack(fill="x", pady=(0, 14))
         ctk.CTkLabel(self.signin_card, text="Sign in to play", font=(HFONT, 17), text_color=TEXT
@@ -1915,6 +1956,8 @@ class Slate(ctk.CTk):
         vals = ["Fabric", ver if ver != "loading..." else "...", f"{n} mods"]
         for c, t in zip(self.chips, vals):
             c.configure(text=t)
+        if not self.busy:
+            self.status.configure(text=f"{self.profile()['name']}  -  Fabric {'' if ver == 'loading...' else ver}".rstrip())
 
     def refresh_acct_ui(self):
         accts = list(self.accts["accounts"].values())
@@ -2165,9 +2208,13 @@ class Slate(ctk.CTk):
             self.toast(f"Minecraft {v} isn't available for Fabric yet")
             return
         self.version.set(v)
+        self.profile()["version"] = v
+        self.save_cfg()
+        self.refresh_profile_menu()
+        self._browsed = False
         self.update_chips()
         self.sync_cfg()
-        self.toast(f"Selected Minecraft {v}")
+        self.toast(f"{self.profile()['name']} now uses Minecraft {v}")
         if go_home:
             self.show("home")
 
@@ -2447,7 +2494,7 @@ class Slate(ctk.CTk):
         self.heading(f, "Core mods", "Installed automatically on every launch while switched on")
         sc = SFrame(f, fg_color=BG)
         sc.pack(fill="both", expand=True, padx=20, pady=(0, 16))
-        saved = self.cfg.get("mods", {})
+        saved = self.profile().get("mods", {})
         self.mod_vars = {}
         group = None
         for slug, (name, desc, default, grp) in MODS.items():
@@ -2460,7 +2507,7 @@ class Slate(ctk.CTk):
             add_hover(row)
             var = ctk.BooleanVar(value=saved.get(slug, default))
             self.mod_vars[slug] = var
-            var.trace_add("write", lambda *a: self.update_chips())
+            var.trace_add("write", lambda *a: (self.update_chips(), self.save_profile_mods()))
             GSwitch(row, text="", variable=var, width=46, progress_color=ACCENT
                           ).pack(side="left", padx=16, pady=12)
             col = ctk.CTkFrame(row, fg_color="transparent")
@@ -2683,8 +2730,8 @@ class Slate(ctk.CTk):
         self.page_lbl.configure(text="")
         safe(self.prev_btn, state="disabled")
         safe(self.next_btn, state="disabled")
-        mc = self.version.get()
-        base = ROOT / "instances" / f"slate-{mc}"
+        mc = self.profile()["name"]
+        base = self.game_dir()
         found = False
         for label, folder in (("MODS", "mods"), ("RESOURCE PACKS", "resourcepacks"),
                               ("SHADERS", "shaderpacks")):
@@ -2715,7 +2762,7 @@ class Slate(ctk.CTk):
                              command=lambda p=p, r=row: self.delete_file(p, r)
                              ).pack(side="right", padx=14)
         if not found:
-            ctk.CTkLabel(self.results, text=f"Nothing installed yet for {mc}.", text_color=MUTED,
+            ctk.CTkLabel(self.results, text=f"Nothing installed yet in {mc}.", text_color=MUTED,
                          font=("Segoe UI", 13)).pack(pady=40)
 
     def delete_file(self, p, row):
@@ -2730,7 +2777,7 @@ class Slate(ctk.CTk):
 
         def work():
             mc = self.version.get()
-            folder = ROOT / "instances" / f"slate-{mc}" / FOLDERS[ptype]
+            folder = self.game_dir() / FOLDERS[ptype]
             folder.mkdir(parents=True, exist_ok=True)
             try:
                 ok = self.fetch_file(slug, mc, folder, loader=(ptype == "mod"),
@@ -2791,7 +2838,13 @@ class Slate(ctk.CTk):
 
         def apply():
             self.version.configure(values=vs)
-            self.version.set(self.cfg.get("version", vs[0]) if vs else "")
+            p = self.profile()
+            if not p.get("version"):
+                p["version"] = self.cfg.get("version") or (vs[0] if vs else "")
+                self.save_cfg()
+            self.version.set(p["version"] or (vs[0] if vs else ""))
+            self.cfg["version"] = self.version.get()
+            self.refresh_profile_menu()
             self.render_versions()
             self.update_chips()
         self.after(0, apply)
@@ -2860,8 +2913,9 @@ class Slate(ctk.CTk):
                            "Check your internet connection and try again.")
 
     def run_game(self, s):
-        mc = self.cfg["version"]
-        game_dir = ROOT / "instances" / f"slate-{mc}"
+        prof = self.profile()
+        mc = prof["version"]
+        game_dir = self.game_dir()
         (game_dir / "mods").mkdir(parents=True, exist_ok=True)
         cb = {"setStatus": self.say,
               "setMax": lambda m: setattr(self, "_max", max(m, 1)),
@@ -2915,10 +2969,13 @@ class Slate(ctk.CTk):
         if proc.poll() not in (None, 0):
             tail = GAME_LOG.read_text(errors="replace")[-700:]
             raise RuntimeError(f"Minecraft closed right after starting.\n\n{tail}")
+        prof["last_played"] = time.time()
+        self.save_cfg()
         self.say("Minecraft is running. Have fun!")
 
     def sync_mods(self, mc, mods_dir):
-        wanted = [s for s, v in self.cfg["mods"].items() if v]
+        pm = self.profile().get("mods", {})
+        wanted = [s for s in MODS if pm.get(s, MODS[s][2])]
         for slug in MODS:
             if slug not in wanted:
                 for p in mods_dir.glob(f"slate-{slug}--*.jar"):
@@ -3114,6 +3171,8 @@ class Slate(ctk.CTk):
             self.apply_runtime()
         elif key == "quality":
             self.build_scene(False)
+        elif key == "discord_url":
+            self.refresh_discord()
         elif key == "autostart":
             if not set_autostart(bool(value)):
                 self.toast("Open on startup only works on Windows")
@@ -3138,6 +3197,14 @@ class Slate(ctk.CTk):
         c = self.scard(g, "When a game starts", "What the launcher does after Minecraft opens.", wide=True)
         self.sel(c, "close", ["Keep launcher open", "Minimize launcher", "Close launcher"],
                  "Keep launcher open", wide=True)
+        g = self.sgroup(fr, name, "COMMUNITY")
+        c = self.scard(g, "Discord server", "Paste your invite link. A Join button appears on Home once it is set.",
+                       wide=True)
+        row = ctk.CTkFrame(c, fg_color="transparent")
+        row.pack(anchor="w")
+        self.entry(row, "discord_url", "https://discord.gg/yourinvite", width=450, parent_side="left")
+        FxButton(row, ACCENT_DK, ACCENT, text="Test", width=90, height=38,
+                 font=("Segoe UI Semibold", 12), command=self.open_discord).pack(side="left", padx=(10, 0))
         g = self.sgroup(fr, name, "PRIVACY")
         c = self.scard(g, "Tracking", "Slate has no analytics, no ads and no servers of its own.",
                        inline=True, wide=True)
@@ -3364,13 +3431,10 @@ class Slate(ctk.CTk):
 
     def reset_settings(self):
         if not self.confirm("Reset all settings", "Every setting goes back to its default and Slate "
-                            "restarts. Accounts and game files stay.", "Reset"):
+                            "restarts. Profiles, accounts and game files stay.", "Reset"):
             return
-        try:
-            CFG.unlink()
-        except Exception:
-            pass
-        self.cfg = {}
+        self.cfg = {k: self.cfg[k] for k in ("profiles", "active_profile") if k in self.cfg}
+        self.save_cfg()
         self.restart_app()
 
     def restart_app(self):
@@ -3388,7 +3452,7 @@ class Slate(ctk.CTk):
         self.destroy()
 
     def get_help(self):
-        webbrowser.open(DISCORD_URL or "https://github.com/AtrAalixz/slate-client/issues")
+        webbrowser.open(self.discord_link() or "https://github.com/AtrAalixz/slate-client/issues")
 
     def show_changelog(self):
         self.dialog("Changelog", (
@@ -3459,10 +3523,11 @@ class Slate(ctk.CTk):
         self.quit_app()
 
     def sync_cfg(self):
-        self.cfg.update({"skin": self.skin_sel, "custom_skins": self.custom_skins,
-                         "mods": {k: v.get() for k, v in self.mod_vars.items()}})
+        self.cfg.update({"skin": self.skin_sel, "custom_skins": self.custom_skins})
+        self.save_profile_mods(save=False)
         if self.version.get() != "loading...":
             self.cfg["version"] = self.version.get()
+            self.profile()["version"] = self.version.get()
         self.save_cfg()
 
 
@@ -3509,7 +3574,7 @@ class Slate(ctk.CTk):
                        ("Packs (.zip)", "*.zip")])
         if not paths:
             return
-        base = ROOT / "instances" / f"slate-{mc}"
+        base = self.game_dir()
         added, skipped = [], []
         for raw in paths:
             src = Path(raw)
@@ -3546,13 +3611,308 @@ class Slate(ctk.CTk):
         if added:
             names = {"mod": "mod", "resourcepack": "resource pack", "shader": "shader"}
             what = ", ".join(sorted({names[k] for k in added}))
-            self.toast(f"Added {len(added)} file{'s' if len(added) != 1 else ''} ({what}) to Minecraft {mc}")
+            self.toast(f"Added {len(added)} file{'s' if len(added) != 1 else ''} ({what}) to {self.profile()['name']}")
             if "shader" in added:
                 self.need_iris()
             if self.kind.get() == "Installed":
                 self.render_installed()
         if skipped:
             self.notify("error", "Some files were not added:\n\n" + "\n".join(skipped))
+
+
+    # ---------- profiles: own version, mods, packs and worlds per profile
+    def init_profiles(self):
+        profs = self.cfg.get("profiles")
+        if not profs:                                   # first run of this version: wrap what exists
+            ver = self.cfg.get("version", "")
+            profs = [{"id": "main", "name": "Main", "version": ver,
+                      "mods": dict(self.cfg.get("mods", {})),
+                      "dir": f"slate-{ver}" if ver else "profile-main",
+                      "created": time.time(), "last_played": 0}]
+            self.cfg["profiles"] = profs
+        if not any(p["id"] == self.cfg.get("active_profile") for p in profs):
+            self.cfg["active_profile"] = profs[0]["id"]
+
+    def profiles(self):
+        return self.cfg["profiles"]
+
+    def profile(self):
+        for p in self.cfg["profiles"]:
+            if p["id"] == self.cfg.get("active_profile"):
+                return p
+        return self.cfg["profiles"][0]
+
+    def game_dir(self, p=None):
+        return ROOT / "instances" / (p or self.profile())["dir"]
+
+    def save_profile_mods(self, save=True):
+        if self._switching or not getattr(self, "mod_vars", None):
+            return
+        self.profile()["mods"] = {k: v.get() for k, v in self.mod_vars.items()}
+        if save:
+            self.save_cfg()
+
+    def count_added(self, p):
+        try:
+            return sum(1 for f in (self.game_dir(p) / "mods").glob("*.jar") if not f.name.startswith("slate-"))
+        except Exception:
+            return 0
+
+    def refresh_profile_menu(self):
+        try:
+            self.profile_menu.configure(values=[p["name"] for p in self.profiles()] + ["New profile..."])
+            self.profile_menu.set(self.profile()["name"])
+        except Exception:
+            pass
+
+    def on_profile_pick(self, choice):
+        if choice == "New profile...":
+            self.profile_menu.set(self.profile()["name"])
+            self.show("profiles")
+            self.open_profile_editor(None)
+            return
+        for p in self.profiles():
+            if p["name"] == choice:
+                self.select_profile(p["id"])
+                return
+
+    def select_profile(self, pid, msg=None):
+        p = next((x for x in self.profiles() if x["id"] == pid), None)
+        if not p:
+            return
+        self.cfg["active_profile"] = pid
+        self._switching = True
+        try:
+            for slug, var in self.mod_vars.items():
+                var.set(bool(p.get("mods", {}).get(slug, MODS[slug][2])))
+        finally:
+            self._switching = False
+        if p.get("version"):
+            self.version.set(p["version"])
+            self.cfg["version"] = p["version"]
+        self._browsed = False
+        self.save_cfg()
+        self.refresh_profile_menu()
+        self.update_chips()
+        if self.page == "profiles":
+            self.render_profiles()
+        elif self.page == "versions":
+            self.render_versions()
+        self.toast(msg or f"Switched to {p['name']}")
+
+    def build_profiles(self):
+        f = self.new_page()
+        self.heading(f, "Profiles", "Each profile has its own Minecraft version, mods, packs and worlds.")
+        self.prof_list = ctk.CTkFrame(f, fg_color="transparent")
+        self.prof_list.pack(fill="both", expand=True)
+        bar = ctk.CTkFrame(self.prof_list, fg_color="transparent")
+        bar.pack(fill="x", padx=28, pady=(0, 4))
+        FxButton(bar, ACCENT, ACCENT_HI, text="New profile", width=150, height=38, pad=8,
+                 font=(HFONT, 13), command=lambda: self.open_profile_editor(None)).pack(side="left")
+        self.prof_grid = SFrame(self.prof_list, fg_color=BG)
+        self.prof_grid.pack(fill="both", expand=True, padx=22, pady=(4, 16))
+        self.prof_edit = ctk.CTkFrame(f, fg_color="transparent")
+        return f
+
+    def render_profiles(self):
+        for w in self.prof_grid.winfo_children():
+            w.destroy()
+        active = self.cfg.get("active_profile")
+        for i, p in enumerate(self.profiles()):
+            is_active = p["id"] == active
+            card = self.box(self.prof_grid)
+            card.grid(row=i // 3, column=i % 3, padx=8, pady=8, sticky="n")
+            add_hover(card)
+            ImageTile(card, 280, 84, lambda hv, p=p, a=is_active: draw_profile_banner(280, 84, p["name"], a),
+                      bg=PANEL).pack(padx=10, pady=(10, 8))
+            ctk.CTkLabel(card, text=p["name"], font=(HFONT, 16), text_color=TEXT, anchor="w"
+                         ).pack(anchor="w", padx=16)
+            ctk.CTkLabel(card, text=f"Minecraft {p.get('version') or '...'}  -  Fabric",
+                         font=("Segoe UI", 11), text_color=MUTED).pack(anchor="w", padx=16)
+            on = sum(1 for s in MODS if p.get("mods", {}).get(s, MODS[s][2]))
+            played = time.strftime("%b %d", time.localtime(p["last_played"])) if p.get("last_played") else "Never played"
+            ctk.CTkLabel(card, text=f"{on} core mods  -  {self.count_added(p)} added  -  {played}",
+                         font=("Segoe UI", 11), text_color=MUTED).pack(anchor="w", padx=16, pady=(2, 8))
+            row = ctk.CTkFrame(card, fg_color="transparent")
+            row.pack(anchor="w", padx=12, pady=(0, 14))
+            if is_active:
+                FxButton(row, PANEL2, LINE, text="Selected", width=96, height=34, border_color=ACCENT,
+                         font=("Segoe UI Semibold", 12)).pack(side="left")
+            else:
+                FxButton(row, ACCENT_DK, ACCENT, text="Select", width=96, height=34,
+                         font=("Segoe UI Semibold", 12),
+                         command=lambda pid=p["id"]: self.select_profile(pid)).pack(side="left")
+            FxButton(row, PANEL2, LINE, text="Edit", width=70, height=34, font=("Segoe UI Semibold", 12),
+                     command=lambda pid=p["id"]: self.open_profile_editor(pid)).pack(side="left", padx=(6, 0))
+            FxButton(row, PANEL2, "#E5484D", text="Delete", width=76, height=34,
+                     font=("Segoe UI Semibold", 12),
+                     command=lambda pid=p["id"]: self.delete_profile(pid)).pack(side="left", padx=(6, 0))
+        n = len(self.profiles())
+        ImageTile(self.prof_grid, 300, 250, lambda hv: draw_import_tile(300, 250, hv, "New profile"),
+                  command=lambda: self.open_profile_editor(None), bg=BG
+                  ).grid(row=n // 3, column=n % 3, padx=8, pady=8, sticky="n")
+
+    def close_profile_editor(self):
+        self.prof_edit.pack_forget()
+        self.prof_list.pack(fill="both", expand=True)
+        self.render_profiles()
+
+    def open_profile_editor(self, pid):
+        p = next((x for x in self.profiles() if x["id"] == pid), None) if pid else None
+        for w in self.prof_edit.winfo_children():
+            w.destroy()
+        self.prof_list.pack_forget()
+        self.prof_edit.pack(fill="both", expand=True)
+        card = self.box(self.prof_edit)
+        card.pack(fill="both", expand=True, padx=28, pady=(0, 16))
+        ctk.CTkLabel(card, text="New profile" if p is None else "Edit profile", font=(HFONT, 20),
+                     text_color=TEXT).pack(anchor="w", padx=22, pady=(18, 0))
+        ctk.CTkLabel(card, text="Name it, pick a Minecraft version and choose which core mods it starts with.",
+                     font=("Segoe UI", 11), text_color=MUTED).pack(anchor="w", padx=23, pady=(0, 6))
+        form = ctk.CTkFrame(card, fg_color="transparent")
+        form.pack(fill="x", padx=22, pady=(6, 4))
+        entry_kw = dict(height=38, corner_radius=10, fg_color="#0B0E13", border_color=LINE, text_color=TEXT)
+
+        c1 = ctk.CTkFrame(form, fg_color="transparent")
+        c1.pack(side="left", padx=(0, 20), anchor="n")
+        ctk.CTkLabel(c1, text="Name", font=("Segoe UI Semibold", 12), text_color=MUTED).pack(anchor="w")
+        name_e = ctk.CTkEntry(c1, width=260, placeholder_text="e.g. Survival 1.21", **entry_kw)
+        if p:
+            name_e.insert(0, p["name"])
+        name_e.pack(anchor="w", pady=(2, 0))
+
+        c2 = ctk.CTkFrame(form, fg_color="transparent")
+        c2.pack(side="left", padx=(0, 20), anchor="n")
+        ctk.CTkLabel(c2, text="Minecraft version", font=("Segoe UI Semibold", 12), text_color=MUTED).pack(anchor="w")
+        cur = (p or {}).get("version") or self.version.get()
+        vals = list(self.fabric_versions) or [cur]
+        if cur not in vals:
+            vals.insert(0, cur)
+        ver_sel = GSelect(c2, values=vals, width=200, height=38, font=("Segoe UI", 12))
+        ver_sel.set(cur)
+        ver_sel.pack(anchor="w", pady=(2, 0))
+
+        copy_sel = None
+        if p is None:
+            c3 = ctk.CTkFrame(form, fg_color="transparent")
+            c3.pack(side="left", anchor="n")
+            ctk.CTkLabel(c3, text="Copy mods and packs from", font=("Segoe UI Semibold", 12),
+                         text_color=MUTED).pack(anchor="w")
+            copy_sel = GSelect(c3, values=["Nothing (start fresh)"] + [x["name"] for x in self.profiles()],
+                               width=250, height=38, font=("Segoe UI", 12))
+            copy_sel.set("Nothing (start fresh)")
+            copy_sel.pack(anchor="w", pady=(2, 0))
+        note = ("Changing the version keeps this profile's mods. Mods made for another version may not work."
+                if p else "Copying takes mods, resource packs and shaders only, never worlds.")
+        ctk.CTkLabel(card, text=note, font=("Segoe UI", 11), text_color=MUTED).pack(anchor="w", padx=23, pady=(2, 8))
+
+        btns = ctk.CTkFrame(card, fg_color="transparent")
+        btns.pack(side="bottom", fill="x", padx=22, pady=(4, 16))
+        ctk.CTkLabel(card, text="Core mods in this profile", font=(HFONT, 14), text_color=TEXT
+                     ).pack(anchor="w", padx=22, pady=(4, 2))
+        sc = SFrame(card, fg_color=PANEL, height=300)
+        sc.pack(fill="both", expand=True, padx=14)
+        evars, group = {}, None
+        for slug, (nm, desc, default, grp) in MODS.items():
+            if grp != group:
+                group = grp
+                ctk.CTkLabel(sc, text=grp.upper(), font=("Segoe UI Semibold", 10), text_color=MUTED
+                             ).pack(anchor="w", padx=8, pady=(10, 2))
+            var = ctk.BooleanVar(value=bool((p or {}).get("mods", {}).get(slug, default)))
+            evars[slug] = var
+            GSwitch(sc, text=f"{nm}    {desc}", variable=var, bg=PANEL).pack(anchor="w", padx=8, pady=2)
+
+        def save():
+            self.commit_profile(p, name_e.get(), ver_sel.get(), {k: v.get() for k, v in evars.items()},
+                                copy_sel.get() if copy_sel else "")
+        FxButton(btns, ACCENT, ACCENT_HI, text="Create profile" if p is None else "Save changes",
+                 width=170, height=40, pad=8, font=(HFONT, 13), command=save).pack(side="left")
+        FxButton(btns, PANEL2, LINE, text="Cancel", width=100, height=40, font=(HFONT, 13),
+                 command=self.close_profile_editor).pack(side="left", padx=8)
+
+    def commit_profile(self, p, name, ver, mods, copy_name=""):
+        """Create (p is None) or update a profile. Returns True when it worked."""
+        name = name.strip()
+        if not name:
+            self.toast("Give the profile a name")
+            return False
+        if any(x["name"].lower() == name.lower() and x is not p for x in self.profiles()):
+            self.toast("A profile with that name already exists")
+            return False
+        if p is None:
+            new_id = uuid.uuid4().hex[:8]
+            newp = {"id": new_id, "name": name, "version": ver, "mods": mods,
+                    "dir": f"profile-{new_id}", "created": time.time(), "last_played": 0}
+            (self.game_dir(newp) / "mods").mkdir(parents=True, exist_ok=True)
+            src = next((x for x in self.profiles() if x["name"] == copy_name), None)
+            if src:
+                for sub in ("mods", "resourcepacks", "shaderpacks"):
+                    s = self.game_dir(src) / sub
+                    if s.exists():
+                        shutil.copytree(s, self.game_dir(newp) / sub, dirs_exist_ok=True)
+            self.profiles().append(newp)
+            self.save_cfg()
+            self.close_profile_editor()
+            self.select_profile(new_id, f"Created {name} and switched to it")
+        else:
+            p["name"], p["version"], p["mods"] = name, ver, mods
+            self.save_cfg()
+            self.close_profile_editor()
+            if p["id"] == self.cfg.get("active_profile"):
+                self.select_profile(p["id"], f"Saved {name}")
+            else:
+                self.refresh_profile_menu()
+                self.toast(f"Saved {name}")
+        return True
+
+    def delete_profile(self, pid):
+        profs = self.profiles()
+        p = next((x for x in profs if x["id"] == pid), None)
+        if not p:
+            return
+        if len(profs) <= 1:
+            self.toast("You need at least one profile")
+            return
+        choice = self.dialog(
+            f"Delete {p['name']}?",
+            f"Its game files (worlds, mods, packs and screenshots) are in:\n{self.game_dir(p)}\n\n"
+            "You can keep those files on your PC, or delete them too. Deleting them can't be undone.",
+            [("Cancel", None, "glass"), ("Keep files", "keep", "glass"), ("Delete files too", "all", "primary")])
+        if not choice:
+            return
+        if choice == "all":
+            shutil.rmtree(self.game_dir(p), ignore_errors=True)
+        profs.remove(p)
+        if self.cfg.get("active_profile") == pid:
+            self.select_profile(profs[0]["id"], f"Deleted {p['name']}")
+        else:
+            self.save_cfg()
+            self.refresh_profile_menu()
+            self.toast(f"Deleted {p['name']}")
+        self.render_profiles()
+
+    # ---------- Discord link (set in Settings, or in the DISCORD_URL constant for everyone)
+    def discord_link(self):
+        url = (self.cfg.get("discord_url") or DISCORD_URL or "").strip()
+        if url and not url.lower().startswith(("http://", "https://")):
+            url = "https://" + url
+        return url
+
+    def refresh_discord(self):
+        try:
+            if self.discord_link():
+                self.discord_btn.pack(side="bottom", pady=(6, 0), after=self.qa)
+            else:
+                self.discord_btn.pack_forget()
+        except Exception:
+            pass
+
+    def open_discord(self):
+        url = self.discord_link()
+        if url:
+            webbrowser.open(url)
+        else:
+            self.toast("Add your Discord link in Settings > General")
 
 
 
